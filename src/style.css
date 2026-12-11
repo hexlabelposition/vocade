@@ -838,3 +838,26 @@ button.ghost.list-show {
 .photo-bar .scan-take:disabled {
   opacity: 0.4;
 }
+
+/* выбор распознанных цифр: «Целиком …» и каждое число отдельно */
+.scan-pick {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.pick-btn {
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 2px solid #fff;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+.pick-btn.main {
+  border-color: var(--accent);
+  background: var(--accent);
+}

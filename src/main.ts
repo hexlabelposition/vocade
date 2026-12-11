@@ -389,7 +389,7 @@ $('scan').addEventListener('click', async () => {
         frame: $('scanFrame'),
         digitsZone: $('scanDigits'),
         status,
-        take: $<HTMLButtonElement>('scanTake'),
+        pick: $('scanPick'),
         torch: $<HTMLButtonElement>('scanTorch'),
         zoom: $<HTMLButtonElement>('scanZoom'),
       },

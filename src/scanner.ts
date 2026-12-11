@@ -8,7 +8,13 @@ import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 import { createWorker, PSM, type Worker } from 'tesseract.js'
 import tesseractWorkerUrl from 'tesseract.js/dist/worker.min.js?url'
 import tesseractCoreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
-import { extractNumbers, type FoundNumber, type OcrWord } from './photo-numbers'
+import {
+  digitGroups,
+  extractNumbers,
+  looksLikeOneCode,
+  type FoundNumber,
+  type OcrWord,
+} from './photo-numbers'
 
 prepareZXingModule({
   overrides: {
@@ -28,8 +34,13 @@ const READER: ReaderOptions = {
 
 // цифры принимаем, когда одна и та же строка распознана столько раз
 const OCR_AGREE = 3
+// если в строке несколько чисел разной длины («70 4607123456»), целиком берём
+// только после стольких совпадений: есть время тапнуть нужное число. Совсем не
+// брать нельзя — коды из пар цифр («12 34 56 78») Tesseract читает с неровными
+// пробелами («123456 78»), и по строке их не отличить от двух разных чисел
+const OCR_AGREE_MULTI = 6
 // столько последних распознаваний помним для голосования
-const OCR_WINDOW = 6
+const OCR_WINDOW = 8
 // в серии после добавления кода даём время навести камеру на следующий
 const BATCH_COOLDOWN_MS = 1200
 const OCR_MIN_LEN = 4
@@ -50,17 +61,21 @@ export interface ScannerUi {
   /** полоса под цифры внутри рамки: её распознаёт Tesseract */
   digitsZone: HTMLElement
   status: HTMLElement
-  /** кнопка «Взять» для цифр, если не хочется ждать согласия кадров */
-  take: HTMLButtonElement
+  /**
+   * Кнопки для цифр: «Взять» без ожидания согласия кадров, а если в строке
+   * несколько чисел — выбор: целиком или одно из них
+   */
+  pick: HTMLElement
   torch: HTMLButtonElement
   zoom: HTMLButtonElement
 }
 
 let ocrWorker: Promise<Worker> | null = null
 
-// живое распознавание полосы: одна строка, только цифры
+// живое распознавание полосы: одна строка, цифры
 const LIVE_PARAMS = {
-  tessedit_char_whitelist: '0123456789',
+  // пробел и тире — чтобы видеть границы между числами («70 4607123456»)
+  tessedit_char_whitelist: '0123456789 -',
   tessedit_pageseg_mode: PSM.SINGLE_LINE,
 }
 // снимок целиком: текст где угодно, все символы. Если оставить «только цифры»,
@@ -136,13 +151,16 @@ export async function decodeBarcode(img: ImageData): Promise<string | null> {
  * слегка размытом кадре он читает цифры верно, но оценивает себя в 0–2 из 100.
  * Надёжность даёт голосование по нескольким кадрам (см. OCR_AGREE).
  */
-export async function recognizeDigits(img: HTMLCanvasElement): Promise<string | null> {
+export async function recognizeDigits(
+  img: HTMLCanvasElement,
+): Promise<{ digits: string; groups: string[] } | null> {
   const { data } = await (await getOcr()).recognize(img)
-  const digits = data.text.replace(/\D/g, '')
+  const groups = digitGroups(data.text)
+  const digits = groups.join('')
   if (digits.length < OCR_MIN_LEN || digits.length > OCR_MAX_LEN) return null
   // полосы штрихкода, попавшие в полосу цифр, читаются как «1111…»
   if (/^(\d)\1+$/.test(digits)) return null
-  return digits
+  return { digits, groups }
 }
 
 /** Прямоугольник элемента в пикселях видеокадра (видео показано с object-fit: cover) */
@@ -205,12 +223,17 @@ export async function startScanner(
   const barcodeCanvas = document.createElement('canvas')
   const ocrCanvas = document.createElement('canvas')
   const ocrReads: string[] = []
-  let candidate = ''
   let lastText = '' // последний отданный код — для серии
   let pausedUntil = 0
 
   setupCameraControls(track, ui)
-  ui.take.hidden = true
+  let shownPick = '' // что сейчас на кнопках выбора, чтобы не перерисовывать под пальцем
+  const hidePick = () => {
+    ui.pick.hidden = true
+    ui.pick.replaceChildren()
+    shownPick = ''
+  }
+  hidePick()
   ui.status.textContent = 'Наведи на штрихкод или просто на цифры — их в нижнюю полосу'
 
   const finish = (r: ScanResult) => {
@@ -224,18 +247,39 @@ export async function startScanner(
     lastText = r.text
     pausedUntil = performance.now() + BATCH_COOLDOWN_MS
     ocrReads.length = 0
-    candidate = ''
-    ui.take.hidden = true
+    hidePick()
     ui.frame.classList.remove('hit')
     void ui.frame.offsetWidth // перезапуск анимации вспышки
     ui.frame.classList.add('hit')
     onResult(r)
   }
-  ui.take.onclick = () => {
-    if (!candidate) return
-    // «Взять» — осознанный выбор, повтор разрешаем
+  // выбор человека — осознанный, повтор в серии разрешаем
+  const take = (text: string) => {
     lastText = ''
-    finish({ text: candidate, source: 'ocr' })
+    finish({ text, source: 'ocr' })
+  }
+
+  /** Кнопки для распознанной строки: одна «Взять» или «Целиком» + каждое число */
+  function showPick(digits: string, groups: string[]) {
+    // однозначные группы — скорее шум, отдельной кнопкой не предлагаем
+    const options = groups.filter((g) => g.length >= 2)
+    const key = [digits, ...options].join(' ')
+    if (key === shownPick) return
+    shownPick = key
+    const verb = batch() ? 'Добавить' : 'Взять'
+    const button = (label: string, text: string, main = false) => {
+      const b = document.createElement('button')
+      b.className = main ? 'pick-btn main' : 'pick-btn'
+      b.textContent = label
+      b.onclick = () => take(text)
+      return b
+    }
+    ui.pick.replaceChildren(
+      ...(options.length > 1
+        ? [button(`Целиком ${digits}`, digits, true), ...options.map((g) => button(g, g))]
+        : [button(`${verb} ${digits}`, digits, true)]),
+    )
+    ui.pick.hidden = false
   }
   const paused = () => performance.now() < pausedUntil
 
@@ -267,21 +311,22 @@ export async function startScanner(
       if (ui.video.readyState >= 2 && !paused()) {
         try {
           grab(ui.video, ui.digitsZone, ocrCanvas, 64)
-          const digits = await recognizeDigits(ocrCanvas)
+          const read = await recognizeDigits(ocrCanvas)
           if (stopped) return
           // в серии цифры уже добавленного кода не предлагаем
-          if (digits && !(batch() && digits === lastText) && !paused()) {
+          if (read && !(batch() && read.digits === lastText) && !paused()) {
+            const { digits, groups } = read
             ocrReads.push(digits)
             if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
             const votes = ocrReads.filter((d) => d === digits).length
-            candidate = digits
-            ui.take.hidden = false
-            ui.take.textContent = `Взять ${digits}`
-            if (batch()) {
-              ui.take.textContent = `Добавить ${digits}`
-            } else {
-              ui.status.textContent = `Цифры: ${digits} (${votes}/${OCR_AGREE})`
-              if (votes >= OCR_AGREE) finish({ text: digits, source: 'ocr' })
+            showPick(digits, groups)
+            const oneCode = looksLikeOneCode(groups.filter((g) => g.length >= 2))
+            const need = oneCode ? OCR_AGREE : OCR_AGREE_MULTI
+            if (!batch()) {
+              ui.status.textContent = oneCode
+                ? `Цифры: ${digits} (${votes}/${need})`
+                : `Несколько чисел: выбери нужное или возьму целиком (${votes}/${need})`
+              if (votes >= need) finish({ text: digits, source: 'ocr' })
             }
           }
         } catch (err) {

@@ -92,3 +92,22 @@ export function groupRows<T extends Box>(items: T[]): T[][] {
   }
   return rows.sort((a, b) => a.cy - b.cy).map((r) => r.items.sort((a, b) => a.x0 - b.x0))
 }
+
+/**
+ * Группы цифр в распознанной строке: «70 4607123456» → ["70", "4607123456"].
+ * Разделитель — всё, что не цифра (пробел, тире).
+ */
+export function digitGroups(text: string): string[] {
+  return text.split(/\D+/).filter(Boolean)
+}
+
+/**
+ * Похоже на один код, разбитый на группы («12 34 56 78»): все группы почти
+ * одинаковой длины. Тогда строку можно брать целиком без вопросов. Группы разной
+ * длины («70» и «4607123456») — скорее разные числа, тут выбирает человек.
+ */
+export function looksLikeOneCode(groups: string[]): boolean {
+  if (groups.length <= 1) return true
+  const lens = groups.map((g) => g.length)
+  return Math.max(...lens) - Math.min(...lens) <= 1
+}

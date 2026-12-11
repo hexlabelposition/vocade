@@ -1,4 +1,10 @@
-import { extractNumbers, groupRows, type OcrWord } from '../src/photo-numbers.ts'
+import {
+  digitGroups,
+  extractNumbers,
+  groupRows,
+  looksLikeOneCode,
+  type OcrWord,
+} from '../src/photo-numbers.ts'
 
 let fail = 0
 let total = 0
@@ -60,6 +66,15 @@ check(
   rows.map((r) => r.at(-1)),
   ['9000001', '9000002', '9000003'],
 )
+
+// живое распознавание полосы под штрихкодом
+check('группы', digitGroups('70 4607123456\n'), ['70', '4607123456'])
+check('группы через тире', digitGroups('123-456'), ['123', '456'])
+check('одна группа', digitGroups(' 4607123456 '), ['4607123456'])
+check('пары — один код', looksLikeOneCode(digitGroups('12 34 56 78')), true)
+check('группы 3 и 4 — один код', looksLikeOneCode(digitGroups('460 7123')), true)
+check('одно число — один код', looksLikeOneCode(['4607123456']), true)
+check('70 и код — разные числа', looksLikeOneCode(digitGroups('70 4607123456')), false)
 
 console.log(fail ? `${fail} провалено` : `все ${total} ок`)
 process.exit(fail ? 1 : 0)
