@@ -1,4 +1,5 @@
 import {
+  dashParts,
   digitGroups,
   dropLoneDigits,
   extractNumbers,
@@ -27,6 +28,26 @@ function word(text: string, x: number, y: number): OcrWord {
   return { text, bbox: { x0: x, x1: x + text.length * 10, y0: y, y1: y + 20 }, symbols }
 }
 const texts = (words: OcrWord[]) => extractNumbers(words).map((n) => n.text)
+
+// тире: части и та, что у середины полосы
+check('тире, середина справа', dashParts([word('1234-56789', 0, 0)], 160), {
+  parts: ['1234', '56789'],
+  center: '56789',
+})
+check('тире, середина слева', dashParts([word('1234-56789', 0, 0)], 60), {
+  parts: ['1234', '56789'],
+  center: '1234',
+})
+check(
+  'тире отдельным словом, пробелы внутри части',
+  dashParts([word('12', 0, 0), word('34', 30, 0), word('-', 60, 0), word('567', 80, 0)], 200),
+  {
+    parts: ['1234', '567'],
+    center: '567',
+  },
+)
+check('без тире — null', dashParts([word('12', 0, 0), word('34', 30, 0)], 100), null)
+check('тире на краю — null', dashParts([word('-1234', 0, 0)], 100), null)
 
 check('простое число', texts([word('4607123456', 0, 0)]), ['4607123456'])
 check('тире делит', texts([word('123-4567', 0, 0)]), ['123', '4567'])

@@ -9,6 +9,7 @@ import { createWorker, PSM, type Worker } from 'tesseract.js'
 import tesseractWorkerUrl from 'tesseract.js/dist/worker.min.js?url'
 import tesseractCoreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
 import {
+  dashParts,
   digitGroups,
   extractNumbers,
   looksLikeOneCode,
@@ -37,13 +38,16 @@ const READER: ReaderOptions = {
 
 // цифры принимаем, когда одна и та же строка распознана столько раз
 const OCR_AGREE = 3
-// если в строке несколько чисел разной длины («70 4607123456»), целиком берём
-// только после стольких совпадений: есть время тапнуть нужное число. Совсем не
+// если в строке несколько чисел («70 4607123456», «1234-56789»), сами берём
+// только после стольких совпадений и не раньше OCR_MULTI_MIN_MS: есть время
+// тапнуть нужное. Совсем не
 // брать нельзя — коды из пар цифр («12 34 56 78») Tesseract читает с неровными
 // пробелами («123456 78»), и по строке их не отличить от двух разных чисел
-const OCR_AGREE_MULTI = 6
-// столько последних распознаваний помним для голосования
-const OCR_WINDOW = 8
+const OCR_AGREE_MULTI = 10
+// на быстром устройстве совпадения набираются за секунду — ждём не меньше этого
+const OCR_MULTI_MIN_MS = 3000
+// столько последних распознаваний помним для голосования (не меньше OCR_AGREE_MULTI)
+const OCR_WINDOW = 12
 // кнопки выбора цифр меняются не чаще, а после касания — не раньше чем через столько
 const PICK_HOLD_MS = 1200
 // в серии после добавления кода даём время навести камеру на следующий
@@ -270,14 +274,20 @@ export async function decodeBarcode(img: ImageData): Promise<string | null> {
  */
 export async function recognizeDigits(
   img: HTMLCanvasElement,
-): Promise<{ digits: string; groups: string[] } | null> {
-  const { data } = await (await getOcr()).recognize(img)
-  const groups = digitGroups(data.text)
+): Promise<{ digits: string; groups: string[]; center: string | null } | null> {
+  const { data } = await (await getOcr()).recognize(img, {}, { text: true, blocks: true })
+  const words: OcrWord[] = []
+  for (const b of data.blocks ?? [])
+    for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
+  // через тире — разные числа: предлагаем их по частям, главное — то, что в центре
+  const dash = dashParts(words, img.width)
+  const groups = dash?.parts ?? digitGroups(data.text)
   const digits = groups.join('')
   if (digits.length < OCR_MIN_LEN || digits.length > OCR_MAX_LEN) return null
   // полосы штрихкода, попавшие в полосу цифр, читаются как «1111…»
   if (/^(\d)\1+$/.test(digits)) return null
-  return { digits, groups }
+  const center = dash && dash.center.length >= 2 ? dash.center : null
+  return { digits, groups, center }
 }
 
 /** Прямоугольник элемента в пикселях видеокадра (видео показано с object-fit: cover) */
@@ -351,12 +361,16 @@ export async function startScanner(
   let shownAt = 0
   let touchUntil = 0
   const groupsOf = new Map<string, string[]>() // последнее разбиение для каждой строки
+  const centerOf = new Map<string, string | null>() // число в центре полосы (через тире)
+  let multiSince = 0 // когда появился выбор из нескольких чисел
   ui.pick.onpointerdown = () => (touchUntil = performance.now() + PICK_HOLD_MS)
   const hidePick = () => {
     ui.pick.hidden = true
     ui.pick.replaceChildren()
     shownPick = ''
     groupsOf.clear()
+    centerOf.clear()
+    multiSince = 0
   }
   hidePick()
   ui.status.textContent = 'Наведи на штрихкод или просто на цифры — их в нижнюю полосу'
@@ -385,10 +399,10 @@ export async function startScanner(
   }
 
   /** Кнопки для распознанной строки: одна «Взять» или «Целиком» + каждое число */
-  function showPick(digits: string, groups: string[]) {
+  function showPick(digits: string, groups: string[], center: string | null) {
     // однозначные группы — скорее шум, отдельной кнопкой не предлагаем
     const options = groups.filter((g) => g.length >= 2)
-    const key = [digits, ...options].join(' ')
+    const key = [digits, center, ...options].join(' ')
     if (key === shownPick) return
     const now = performance.now()
     if (shownPick && (now < touchUntil || now - shownAt < PICK_HOLD_MS)) return
@@ -405,14 +419,20 @@ export async function startScanner(
     // Главная кнопка всегда внизу, на одном месте; отдельные числа — рядом над ней,
     // и этот ряд растёт вверх. Что бы ни менялось в числах, главная под пальцем
     // не сдвигается (раскладка — в .scan-pick, column-reverse)
-    const main = button(
-      options.length > 1 ? `Целиком ${digits}` : `${verb} ${digits}`,
-      digits,
-      true,
-    )
+    // Числа через тире: главная — число в центре полосы, «Целиком» — среди прочих
     const parts = document.createElement('div')
     parts.className = 'pick-parts'
-    if (options.length > 1) parts.append(...options.map((g) => button(g, g)))
+    let main: HTMLButtonElement
+    if (center) {
+      main = button(`${verb} ${center}`, center, true)
+      parts.append(
+        ...options.filter((g) => g !== center).map((g) => button(g, g)),
+        button(`Целиком ${digits}`, digits),
+      )
+    } else {
+      main = button(options.length > 1 ? `Целиком ${digits}` : `${verb} ${digits}`, digits, true)
+      if (options.length > 1) parts.append(...options.map((g) => button(g, g)))
+    }
     ui.pick.replaceChildren(main, parts)
     ui.pick.hidden = false
   }
@@ -452,11 +472,12 @@ export async function startScanner(
           if (stopped) return
           // в серии цифры уже добавленного кода не предлагаем
           if (read && !(batch() && read.digits === lastText) && !paused()) {
-            const { digits, groups } = read
+            const { digits, groups, center } = read
             ocrReads.push(digits)
             if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
             const votes = ocrReads.filter((d) => d === digits).length
             groupsOf.set(digits, groups)
+            centerOf.set(digits, center)
             // на кнопках — самый частый вариант; при равенстве — более длинный
             // (обрезанная краем строка короче), затем более свежий
             const count = (x: string) => ocrReads.filter((r) => r === x).length
@@ -464,17 +485,24 @@ export async function startScanner(
               const [cd, cb] = [count(d), count(best)]
               return cd > cb || (cd === cb && d.length > best.length) ? d : best
             })
-            showPick(leader, groupsOf.get(leader) ?? [leader])
-            const oneCode = looksLikeOneCode(groups.filter((g) => g.length >= 2))
+            showPick(leader, groupsOf.get(leader) ?? [leader], centerOf.get(leader) ?? null)
+            const oneCode = !center && looksLikeOneCode(groups.filter((g) => g.length >= 2))
             const need = oneCode ? OCR_AGREE : OCR_AGREE_MULTI
             if (!batch()) {
               ui.status.textContent = oneCode
                 ? `Цифры: ${digits} (${votes}/${need})`
-                : `Несколько чисел: выбери нужное или возьму целиком (${votes}/${need})`
+                : center
+                  ? `Несколько чисел: выбери нужное или возьму ${center} (${votes}/${need})`
+                  : `Несколько чисел: выбери нужное или возьму целиком (${votes}/${need})`
               // обрезанная строка (край полосы срезал число) входит в более длинную,
               // прочитанную на соседних кадрах: такую сами не берём
               const truncated = ocrReads.some((r) => r.length > digits.length && r.includes(digits))
-              if (votes >= need && !truncated) finish({ text: digits, source: 'ocr' })
+              // пока палец на кнопках, сами ничего не берём
+              const now = performance.now()
+              if (!oneCode) multiSince ||= now
+              const early = !oneCode && now - multiSince < OCR_MULTI_MIN_MS
+              if (votes >= need && !truncated && !early && now >= touchUntil)
+                finish({ text: center ?? digits, source: 'ocr' })
             }
           }
         } catch (err) {

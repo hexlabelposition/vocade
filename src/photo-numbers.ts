@@ -120,6 +120,44 @@ export function looksLikeOneCode(groups: string[]): boolean {
   return Math.max(...lens) - Math.min(...lens) <= 1
 }
 
+/**
+ * Строка из нескольких чисел через тире («1234-56789»): тире — надёжный
+ * разделитель, в отличие от пробела (коды из пар цифр «12 34 56 78» Tesseract
+ * читает с неровными пробелами). Возвращает части (цифры каждой, пробелы внутри
+ * части склеиваются) и ту, что ближе всех к середине полосы шириной width, —
+ * на неё человек и навёл камеру. null, если тире между цифрами нет.
+ */
+export function dashParts(
+  words: OcrWord[],
+  width: number,
+): { parts: string[]; center: string } | null {
+  const chars: { c: string; x: number }[] = []
+  for (const w of [...words].sort((a, b) => a.bbox.x0 - b.bbox.x0)) {
+    const text = [...w.text]
+    const sym = w.symbols?.length === text.length ? w.symbols : null
+    const step = (w.bbox.x1 - w.bbox.x0) / Math.max(1, text.length)
+    text.forEach((c, i) => {
+      const x = sym ? (sym[i].bbox.x0 + sym[i].bbox.x1) / 2 : w.bbox.x0 + step * (i + 0.5)
+      chars.push({ c, x })
+    })
+  }
+  const segs: { digits: string; xs: number[] }[] = [{ digits: '', xs: [] }]
+  for (const { c, x } of chars) {
+    if (c === '-') segs.push({ digits: '', xs: [] })
+    else if (/\d/.test(c)) {
+      segs[segs.length - 1].digits += c
+      segs[segs.length - 1].xs.push(x)
+    }
+  }
+  const parts = segs.filter((s) => s.digits)
+  if (parts.length < 2) return null
+  const mid = width / 2
+  const dist = (s: (typeof parts)[number]) =>
+    Math.abs(s.xs.reduce((a, b) => a + b, 0) / s.xs.length - mid)
+  const center = parts.reduce((best, s) => (dist(s) < dist(best) ? s : best))
+  return { parts: parts.map((s) => s.digits), center: center.digits }
+}
+
 const overlaps = (a: Box, b: Box) =>
   Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0)
 
