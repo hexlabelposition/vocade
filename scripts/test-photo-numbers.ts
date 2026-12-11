@@ -6,6 +6,7 @@ import {
   groupRows,
   looksLikeOneCode,
   mergeReads,
+  rememberDash,
   type OcrWord,
 } from '../src/photo-numbers.ts'
 
@@ -28,6 +29,31 @@ function word(text: string, x: number, y: number): OcrWord {
   return { text, bbox: { x0: x, x1: x + text.length * 10, y0: y, y1: y + 20 }, symbols }
 }
 const texts = (words: OcrWord[]) => extractNumbers(words).map((n) => n.text)
+
+// тире, потерянное на одном кадре: строка остаётся через тире
+{
+  const mem = new Map<string, { groups: string[]; center: string }>()
+  const withDash = {
+    digits: '460712345612345',
+    groups: ['4607123456', '12345'],
+    center: '4607123456',
+  }
+  const lost = { digits: '460712345612345', groups: ['4607123456', '12345'], center: null }
+  const glued = { digits: '460712345612345', groups: ['460712345612345'], center: null }
+  check('до тире кадр без тире — как есть', rememberDash(mem, lost), lost)
+  check('кадр с тире', rememberDash(mem, withDash), withDash)
+  check('тире потеряно', rememberDash(mem, lost), withDash)
+  check('тире и пробелы потеряны', rememberDash(mem, glued), withDash)
+  check(
+    'другие цифры не трогает',
+    rememberDash(mem, { digits: '1234', groups: ['1234'], center: null }),
+    {
+      digits: '1234',
+      groups: ['1234'],
+      center: null,
+    },
+  )
+}
 
 // тире: части и та, что у середины полосы
 check('тире, середина справа', dashParts([word('1234-56789', 0, 0)], 160), {

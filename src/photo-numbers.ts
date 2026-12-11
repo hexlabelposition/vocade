@@ -158,6 +158,30 @@ export function dashParts(
   return { parts: parts.map((s) => s.digits), center: center.digits }
 }
 
+export interface StripRead {
+  /** все цифры строки подряд — по ним голосуют кадры */
+  digits: string
+  groups: string[]
+  /** число у середины полосы, если строка через тире */
+  center: string | null
+}
+
+/**
+ * Тире на соседних кадрах. Распознаватель иногда теряет тире на отдельном
+ * кадре (PP-OCR вблизи монитора: «07123456  123» вместо «07123456 - 123»), а
+ * голоса считаются по цифрам подряд — у кадров с тире и без него они одни и те
+ * же. Без памяти такой кадр стирал центр, и бралась вся строка склеенной. Если
+ * у этих цифр тире уже видели, строка — через тире. memory — на сеанс сканера.
+ */
+export function rememberDash(
+  memory: Map<string, { groups: string[]; center: string }>,
+  read: StripRead,
+): StripRead {
+  if (read.center) memory.set(read.digits, { groups: read.groups, center: read.center })
+  const seen = memory.get(read.digits)
+  return seen ? { digits: read.digits, ...seen } : read
+}
+
 const overlaps = (a: Box, b: Box) =>
   Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0)
 

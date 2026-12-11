@@ -14,6 +14,7 @@ import {
   extractNumbers,
   mergeReads,
   dropLoneDigits,
+  rememberDash,
   type Box,
   type FoundNumber,
   type OcrWord,
@@ -537,6 +538,7 @@ export async function startScanner(
   let touchUntil = 0
   const groupsOf = new Map<string, string[]>() // последнее разбиение для каждой строки
   const centerOf = new Map<string, string | null>() // число в центре полосы (через тире)
+  const dashOf = new Map<string, { groups: string[]; center: string }>() // см. rememberDash
   let multiSince = 0 // когда появился выбор из нескольких чисел
   ui.pick.onpointerdown = () => (touchUntil = performance.now() + PICK_HOLD_MS)
   const hidePick = () => {
@@ -545,6 +547,7 @@ export async function startScanner(
     shownPick = ''
     groupsOf.clear()
     centerOf.clear()
+    dashOf.clear()
     multiSince = 0
   }
   hidePick()
@@ -702,7 +705,7 @@ export async function startScanner(
           }
           // в серии цифры уже добавленного кода не предлагаем
           if (read && !(batch() && read.digits === lastText) && !paused()) {
-            const { digits, groups, center } = read
+            const { digits, groups, center } = rememberDash(dashOf, read)
             ocrReads.push(digits)
             if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
             const votes = ocrReads.filter((d) => d === digits).length
