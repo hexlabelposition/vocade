@@ -3,6 +3,9 @@ import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
+import { addEntry, encodeWav, type WordInfo } from './journal'
+import { audioProcessing, hideReview, showReview } from './journal-ui'
+import { storage } from './storage'
 
 type Format = 'CODE128' | 'QR'
 
@@ -16,23 +19,6 @@ const micBtn = $<HTMLButtonElement>('mic')
 const micLabel = $<HTMLSpanElement>('micLabel')
 const statusEl = $<HTMLParagraphElement>('status')
 const formatButtons = document.querySelectorAll<HTMLButtonElement>('[data-format]')
-
-const storage = {
-  get(key: string) {
-    try {
-      return localStorage.getItem(key)
-    } catch {
-      return null
-    }
-  },
-  set(key: string, v: string) {
-    try {
-      localStorage.setItem(key, v)
-    } catch {
-      /* приватный режим и т.п. */
-    }
-  },
-}
 
 let format: Format = storage.get('format') === 'QR' ? 'QR' : 'CODE128'
 let listener: Listener | null = null
@@ -73,26 +59,89 @@ function setFormat(f: Format) {
   void render()
 }
 
-function append(digits: string) {
-  if (!digits) return
-  input.value += digits
+/**
+ * Одна запись с микрофона (от «Говорить» до остановки). Vosk режет речь на фразы
+ * по паузам, и раньше каждая фраза превращалась в цифры отдельно: «восемьдесят…
+ * пять» с паузой давало 80 + 5 = 805. Теперь все фразы сессии разбираются вместе.
+ */
+interface Session {
+  /** что было в поле до начала записи (или после ручной правки во время неё) */
+  base: string
+  /** фразы после base — их разбираем вместе */
+  merge: string[]
+  /** все фразы и слова сессии — для журнала */
+  phrases: string[]
+  words: WordInfo[]
+  audioProcessing: boolean
+}
+
+let session: Session | null = null
+
+function onPhrase(s: Session, text: string, words: WordInfo[]) {
+  s.phrases.push(text)
+  s.words.push(...words)
+  s.merge.push(text)
+  const value = s.base + wordsToDigits(s.merge.join(' '))
+  if (value === input.value) return
+  input.value = value
   void render()
   navigator.vibrate?.(30)
+}
+
+/** Поле поменяли руками во время записи: склеиваем дальше уже от нового значения */
+function onManualEdit() {
+  if (!session) return
+  session.base = input.value
+  session.merge = []
+}
+
+async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number) {
+  if (session === s) session = null
+  // пустые записи (автостоп, ничего не сказали) не сохраняем
+  if (!s.phrases.length) return
+  const recognized = wordsToDigits(s.phrases.join(' '))
+  try {
+    const id = await addEntry({
+      at: Date.now(),
+      phrases: s.phrases,
+      words: s.words,
+      recognized,
+      audioProcessing: s.audioProcessing,
+      audio: audio.length ? await encodeWav(audio, sampleRate) : undefined,
+    })
+    // если пользователь уже начал новую запись, карточку старой не показываем
+    if (session) return
+    showReview(id, s.phrases, recognized, (expected) => {
+      // исправляем и поле, если оно ещё не менялось после этой записи
+      if (input.value === s.base + recognized) {
+        input.value = s.base + expected
+        void render()
+      }
+    })
+  } catch (err) {
+    console.error('journal', err)
+  }
 }
 
 // --- UI события ---
 formatButtons.forEach((b) =>
   b.addEventListener('click', () => setFormat(b.dataset.format as Format)),
 )
-input.addEventListener('input', () => void render())
+input.addEventListener('input', () => {
+  void render()
+  onManualEdit()
+})
 $('backspace').addEventListener('click', () => {
   input.value = input.value.slice(0, -1)
   void render()
+  onManualEdit()
 })
 $('clear').addEventListener('click', () => {
   input.value = ''
   partialEl.innerHTML = '&nbsp;'
   void render()
+  onManualEdit()
+  hideReview()
 })
 
 function resetMic() {
@@ -118,26 +167,38 @@ micBtn.addEventListener('click', async () => {
     return
   }
   starting = true
+  hideReview()
+  const s: Session = {
+    base: input.value,
+    merge: [],
+    phrases: [],
+    words: [],
+    audioProcessing: audioProcessing(),
+  }
+  session = s
   try {
     // модель может ещё грузиться: listen() включает микрофон сразу и копит звук,
     // а распознаёт, как только модель будет готова
     listener = await listen({
+      audioProcessing: s.audioProcessing,
       // пустые partial приходят и после финального результата — не затираем им текст
       onPartial: (t) => {
         if (t) partialEl.textContent = t
       },
-      onFinal: (t) => {
-        partialEl.textContent = t
-        append(wordsToDigits(t))
+      onFinal: (t, words) => {
+        partialEl.textContent = s.phrases.concat(t).join(' ')
+        onPhrase(s, t, words)
       },
       // распознанный текст оставляем на экране, чтобы было видно, что услышано
       onAutoStop: resetMic,
+      onEnd: (audio, rate) => void saveToJournal(s, audio, rate),
     })
     micBtn.classList.add('on')
     micLabel.textContent = 'Стоп'
     statusEl.textContent = ''
   } catch (err) {
     console.error(err)
+    if (session === s) session = null
     statusEl.textContent =
       err instanceof DOMException && err.name === 'NotAllowedError'
         ? 'Нет доступа к микрофону. Разреши его в настройках браузера.'

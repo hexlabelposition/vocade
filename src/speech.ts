@@ -1,5 +1,6 @@
 import type { Model, KaldiRecognizer } from 'vosk-browser'
 import { VOCABULARY } from './numbers'
+import type { WordInfo } from './journal'
 
 const MODEL_URL = `${import.meta.env.BASE_URL}models/${__MODEL_FILE__}`
 
@@ -67,6 +68,8 @@ const SILENCE_MS = 1500
 const IDLE_MS = 3000
 // Пока модель грузится, звук копим в памяти, но не бесконечно
 const MAX_PENDING_SEC = 60
+// Для журнала сохраняем не больше этого
+const MAX_RECORD_SEC = 30
 
 /**
  * Включает микрофон сразу, не дожидаясь модели. Пока модель грузится, звук копится
@@ -75,17 +78,27 @@ const MAX_PENDING_SEC = 60
  * если не загрузится модель, микрофон выключится сам и придёт onError.
  */
 export async function listen(handlers: {
+  /**
+   * Шумоподавление, эхоподавление и автоусиление браузера. На телефоне без
+   * наушников они бывают скорее вредны: «съедают» тихие окончания слов.
+   */
+  audioProcessing: boolean
   onPartial(text: string): void
-  onFinal(text: string): void
+  onFinal(text: string, words: WordInfo[]): void
   onAutoStop(): void
+  /** Вызывается один раз в самом конце, после последнего onFinal. Звук — для журнала */
+  onEnd?(audio: Float32Array, sampleRate: number): void
   onError?(err: unknown): void
 }): Promise<Listener> {
   const modelReady = loadModel()
 
+  const p = handlers.audioProcessing
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    audio: { echoCancellation: p, noiseSuppression: p, autoGainControl: p, channelCount: 1 },
   })
   const ctx = new AudioContext()
+  const recorded: Float32Array[] = []
+  let recordedSamples = 0
 
   let recognizer: KaldiRecognizer | null = null
   let pending: Float32Array[] = []
@@ -102,6 +115,12 @@ export async function listen(handlers: {
   const source = ctx.createMediaStreamSource(stream)
   const processor = ctx.createScriptProcessor(4096, 1, 1)
   processor.onaudioprocess = (e) => {
+    if (recordedSamples < MAX_RECORD_SEC * ctx.sampleRate) {
+      // буфер переиспользуется браузером, поэтому копируем
+      const chunk = e.inputBuffer.getChannelData(0).slice()
+      recorded.push(chunk)
+      recordedSamples += chunk.length
+    }
     if (recognizer) {
       try {
         recognizer.acceptWaveform(e.inputBuffer)
@@ -123,6 +142,7 @@ export async function listen(handlers: {
       if (disposed) return
       const grammar = JSON.stringify([...VOCABULARY, '[unk]'])
       const rec = new model.KaldiRecognizer(ctx.sampleRate, grammar)
+      rec.setWords(true) // уверенность по словам — для журнала
 
       rec.on('partialresult', (m) => {
         if (m.event !== 'partialresult') return
@@ -136,7 +156,8 @@ export async function listen(handlers: {
         if (m.event === 'result' && m.result.text) {
           lastActivity = performance.now()
           lastPartial = ''
-          handlers.onFinal(m.result.text)
+          const words = (m.result.result ?? []).map(({ word, conf }) => ({ word, conf }))
+          handlers.onFinal(m.result.text, words)
         }
       })
 
@@ -174,8 +195,19 @@ export async function listen(handlers: {
   function dispose() {
     if (disposed) return
     disposed = true
-    if (!recognizer) {
+    const end = () => {
       void ctx.close()
+      const audio = new Float32Array(recordedSamples)
+      let off = 0
+      for (const chunk of recorded) {
+        audio.set(chunk, off)
+        off += chunk.length
+      }
+      recorded.length = 0
+      handlers.onEnd?.(audio, ctx.sampleRate)
+    }
+    if (!recognizer) {
+      end()
       return
     }
     const rec = recognizer
@@ -183,7 +215,7 @@ export async function listen(handlers: {
     // даём финальному результату дойти до колбэка
     setTimeout(() => {
       rec.remove()
-      void ctx.close()
+      end()
     }, 300)
   }
 

@@ -12,9 +12,12 @@
     <main class="app">
       <header class="top">
         <h1>Vocade</h1>
-        <div class="seg" role="radiogroup" aria-label="Формат">
-          <button data-format="CODE128" aria-pressed="true">Code128</button>
-          <button data-format="QR" aria-pressed="false">QR</button>
+        <div class="top-actions">
+          <button id="journalBtn" class="ghost small">Журнал</button>
+          <div class="seg" role="radiogroup" aria-label="Формат">
+            <button data-format="CODE128" aria-pressed="true">Code128</button>
+            <button data-format="QR" aria-pressed="false">QR</button>
+          </div>
         </div>
       </header>
 
@@ -32,12 +35,48 @@
 
       <p class="partial" id="partial">&nbsp;</p>
 
+      <!-- после каждой диктовки: верно ли распознано (пишется в журнал) -->
+      <section class="review" id="review" hidden>
+        <p class="review-text">«<span id="reviewHeard"></span>» → <b id="reviewDigits"></b></p>
+        <div class="review-actions" id="reviewActions">
+          <button id="reviewOk" class="ok">✓ Верно</button>
+          <button id="reviewWrong" class="wrong">✗ Неверно</button>
+        </div>
+        <form class="fix" id="reviewFix" hidden>
+          <input
+            id="reviewExpected"
+            inputmode="numeric"
+            autocomplete="off"
+            placeholder="Как правильно"
+          />
+          <button type="submit" class="ok">Сохранить</button>
+        </form>
+      </section>
+
       <button id="mic" class="mic loading">
         <span id="micLabel">Говорить</span>
         <span class="spinner" role="status" aria-label="Модель загружается"></span>
       </button>
       <p class="status" id="status"></p>
     </main>
+
+    <dialog id="journal" class="journal">
+      <header class="journal-head">
+        <h2>Журнал</h2>
+        <button id="journalClose" class="ghost small" aria-label="Закрыть">✕</button>
+      </header>
+      <label class="setting">
+        <input type="checkbox" id="audioProcessing" />
+        Шумоподавление браузера
+        <small>(на телефоне без наушников обычно лучше выключить)</small>
+      </label>
+      <p class="journal-stats" id="journalStats"></p>
+      <div class="journal-actions">
+        <button id="journalExport" class="ghost small">Экспорт</button>
+        <button id="journalClear" class="ghost small danger">Очистить</button>
+      </div>
+      <ul class="journal-list" id="journalList"></ul>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
