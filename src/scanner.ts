@@ -12,7 +12,6 @@ import {
   dashParts,
   digitGroups,
   extractNumbers,
-  looksLikeOneCode,
   mergeReads,
   dropLoneDigits,
   type Box,
@@ -36,14 +35,15 @@ const READER: ReaderOptions = {
   maxNumberOfSymbols: 1,
 }
 
-// цифры принимаем, когда одна и та же строка распознана столько раз
+// цифры одним числом принимаем, когда одна и та же строка распознана столько раз
 const OCR_AGREE = 3
-// если в строке несколько чисел («70 4607123456», «1234-56789»), сами берём
-// только после стольких совпадений и не раньше OCR_MULTI_MIN_MS: есть время
-// тапнуть нужное. Совсем не
-// брать нельзя — коды из пар цифр («12 34 56 78») Tesseract читает с неровными
-// пробелами («123456 78»), и по строке их не отличить от двух разных чисел
-const OCR_AGREE_MULTI = 10
+// Строку из нескольких чисел (через пробел или тире) сами берём только после
+// стольких совпадений и не раньше OCR_MULTI_MIN_MS: есть время тапнуть нужное, а
+// на соседних кадрах успевает прочитаться вся строка. Раньше строка из чисел
+// одной длины («5 63 84 75 71 13») считалась одним кодом из пар и бралась после
+// трёх совпадений — в том числе без потерянного края («5638475» без «13»).
+// Совсем не брать нельзя: коды из пар цифр («12 34 56 78») бывают
+const OCR_AGREE_MULTI = 6
 // на быстром устройстве совпадения набираются за секунду — ждём не меньше этого
 const OCR_MULTI_MIN_MS = 3000
 // столько последних распознаваний помним для голосования (не меньше OCR_AGREE_MULTI)
@@ -275,6 +275,7 @@ export async function decodeBarcode(img: ImageData): Promise<string | null> {
 export async function recognizeDigits(
   img: HTMLCanvasElement,
 ): Promise<{ digits: string; groups: string[]; center: string | null } | null> {
+  stretchContrast(img)
   const { data } = await (await getOcr()).recognize(img, {}, { text: true, blocks: true })
   const words: OcrWord[] = []
   for (const b of data.blocks ?? [])
@@ -288,6 +289,40 @@ export async function recognizeDigits(
   if (/^(\d)\1+$/.test(digits)) return null
   const center = dash && dash.center.length >= 2 ? dash.center : null
   return { digits, groups, center }
+}
+
+/**
+ * Серое с растянутым контрастом: самые тёмные 2% — в чёрное, самые светлые 2% —
+ * в белое. Снятый камерой экран — это серые цифры на сером фоне, и Tesseract
+ * теряет и склеивает числа. На фото монитора с телефона строку «5 63 84 75 71 13»
+ * целиком верно читали в 4 кадрах из 40, с растяжкой — в 15; чистые строки
+ * читаются как прежде. Порог (Оцу, адаптивный) и размытие хуже растяжки.
+ */
+function stretchContrast(c: HTMLCanvasElement) {
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  const img = ctx.getImageData(0, 0, c.width, c.height)
+  const p = img.data
+  const n = c.width * c.height
+  const gray = new Uint8Array(n)
+  const hist = new Uint32Array(256)
+  for (let i = 0; i < n; i++) {
+    const v = (p[i * 4] * 77 + p[i * 4 + 1] * 150 + p[i * 4 + 2] * 29) >> 8
+    gray[i] = v
+    hist[v]++
+  }
+  const level = (share: number) => {
+    let acc = 0
+    for (let v = 0; v < 256; v++) if ((acc += hist[v]) >= n * share) return v
+    return 255
+  }
+  const lo = level(0.02)
+  const hi = Math.max(level(0.98), lo + 1)
+  const k = 255 / (hi - lo)
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(0, Math.min(255, (gray[i] - lo) * k))
+    p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v
+  }
+  ctx.putImageData(img, 0, 0)
 }
 
 /** Прямоугольник элемента в пикселях видеокадра (видео показано с object-fit: cover) */
@@ -486,7 +521,7 @@ export async function startScanner(
               return cd > cb || (cd === cb && d.length > best.length) ? d : best
             })
             showPick(leader, groupsOf.get(leader) ?? [leader], centerOf.get(leader) ?? null)
-            const oneCode = !center && looksLikeOneCode(groups.filter((g) => g.length >= 2))
+            const oneCode = groups.length === 1
             const need = oneCode ? OCR_AGREE : OCR_AGREE_MULTI
             if (!batch()) {
               ui.status.textContent = oneCode
