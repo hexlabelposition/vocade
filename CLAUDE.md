@@ -16,7 +16,8 @@ PWA: продиктуй цифры по-русски или наведи кам�
   проверка результата и журнала; без флага — dev и свежая сборка. Нужны Chrome и ffmpeg
 - `bun run build`, `bun run format:check`
 
-Перед коммитом: typecheck, test, format:check; если трогал OCR — ещё bench.
+Перед коммитом: typecheck, test, format:check; если трогал OCR — ещё bench; если трогал сканер,
+камеру или журнал — ещё `bun run e2e`.
 
 ## Устройство
 
