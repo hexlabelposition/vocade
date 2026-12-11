@@ -88,7 +88,8 @@ export interface ScannerUi {
 }
 
 let ocrWorker: Promise<Worker> | null = null
-// второй поток — для снимка: два прохода распознавания идут параллельно
+// Второй поток. В сканере распознаёт полосу вместе с первым (кадры вдвое чаще),
+// на снимке — второй проход параллельно с первым
 let photoWorker: Promise<Worker> | null = null
 
 // живое распознавание полосы: одна строка, цифры
@@ -119,7 +120,7 @@ export async function recognizeNumbers(
   region: Box | null = null,
 ): Promise<FoundNumber[]> {
   const [w, w2] = await Promise.all([getOcr(), getPhotoOcr()])
-  await w.setParameters(PHOTO_PARAMS)
+  await Promise.all([w.setParameters(PHOTO_PARAMS), w2.setParameters(PHOTO_PARAMS)])
   const read = async (worker: Worker, src: HTMLCanvasElement) => {
     const { data } = await worker.recognize(src, {}, { blocks: true, text: false })
     const words: OcrWord[] = []
@@ -146,7 +147,7 @@ export async function recognizeNumbers(
       }),
     )
   } finally {
-    await w.setParameters(LIVE_PARAMS)
+    await Promise.all([w.setParameters(LIVE_PARAMS), w2.setParameters(LIVE_PARAMS)])
   }
 }
 
@@ -262,9 +263,9 @@ function getOcr(): Promise<Worker> {
   return ocrWorker
 }
 
-/** Второй поток, только для снимка. Создаём заранее, при открытии сканера */
+/** Второй поток: полоса в сканере и второй проход снимка. Создаём при открытии сканера */
 function getPhotoOcr(): Promise<Worker> {
-  photoWorker ??= newWorker(PHOTO_PARAMS)
+  photoWorker ??= newWorker(LIVE_PARAMS)
   photoWorker.catch(() => (photoWorker = null))
   return photoWorker
 }
@@ -315,9 +316,11 @@ const ZXING_EVERY = 4
  */
 export async function recognizeDigits(
   img: HTMLCanvasElement,
+  worker?: Worker,
 ): Promise<{ digits: string; groups: string[]; center: string | null } | null> {
   stretchContrast(img)
-  const { data } = await (await getOcr()).recognize(img, {}, { text: true, blocks: true })
+  const w = worker ?? (await getOcr())
+  const { data } = await w.recognize(img, {}, { text: true, blocks: true })
   const words: OcrWord[] = []
   for (const b of data.blocks ?? [])
     for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
@@ -383,6 +386,15 @@ function stretchContrast(c: HTMLCanvasElement) {
   ctx.putImageData(img, 0, 0)
 }
 
+/** Ждёт следующий кадр видео (где нет requestVideoFrameCallback — ~1/30 с) */
+function nextFrame(video: HTMLVideoElement): Promise<void> {
+  return new Promise((r) => {
+    if ('requestVideoFrameCallback' in video && video.readyState >= 2)
+      video.requestVideoFrameCallback(() => r())
+    else setTimeout(r, 33)
+  })
+}
+
 /** Прямоугольник элемента в пикселях видеокадра (видео показано с object-fit: cover) */
 function cropRect(video: HTMLVideoElement, el: HTMLElement) {
   const v = video.getBoundingClientRect()
@@ -445,7 +457,6 @@ export async function startScanner(
 
   let stopped = false
   const barcodeCanvas = document.createElement('canvas')
-  const ocrCanvas = document.createElement('canvas')
   const ocrReads: string[] = []
   // кадры последних распознаваний, до растяжки контраста: для журнала
   const ocrFrames: { digits: string; read: string; frame: HTMLCanvasElement }[] = []
@@ -587,22 +598,35 @@ export async function startScanner(
   }
 
   // цифры: Tesseract медленнее, распознаём по кадру за раз и голосуем
+  // Два потока распознают полосу по очереди, каждый — свой кадр: совпадения
+  // набираются вдвое быстрее. Второй поток подключается, когда загрузится
   const ocrLoop = async () => {
+    let first: Worker
     try {
-      await getOcr()
-      // второй поток для снимка готовим заранее, когда первый уже загружен
-      void getPhotoOcr().catch((err) => console.warn('photo ocr', err))
+      first = await getOcr()
     } catch (err) {
       console.error('tesseract', err)
       if (!stopped) ui.status.textContent = 'Распознавание цифр не загрузилось, ищу только штрихкод'
       return
     }
+    void ocrLane(first)
+    getPhotoOcr().then(
+      (w) => void ocrLane(w),
+      (err) => console.warn('second ocr', err),
+    )
+  }
+
+  const ocrLane = async (worker: Worker) => {
+    const canvas = document.createElement('canvas')
     while (!stopped) {
+      // новый кадр, а не тот же, что уже распознал другой поток
+      await nextFrame(ui.video)
+      if (stopped) return
       if (ui.video.readyState >= 2 && !paused()) {
         try {
-          grab(ui.video, ui.digitsZone, ocrCanvas, 64)
-          const frame = copyCanvas(ocrCanvas) // recognizeDigits растягивает контраст на месте
-          const read = await recognizeDigits(ocrCanvas)
+          grab(ui.video, ui.digitsZone, canvas, 64)
+          const frame = copyCanvas(canvas) // recognizeDigits растягивает контраст на месте
+          const read = await recognizeDigits(canvas, worker)
           if (stopped) return
           if (read) {
             ocrFrames.push({ digits: read.digits, read: read.groups.join(' '), frame })
@@ -649,7 +673,6 @@ export async function startScanner(
           console.error('tesseract', err)
         }
       }
-      await new Promise((r) => setTimeout(r, 100))
     }
   }
 
