@@ -26,7 +26,7 @@ import { addEntry, addScan, encodeWav, type WordInfo } from './journal'
 import { audioProcessing, hideReview, reviewScan, reviewVoice, showReview } from './journal-ui'
 import { storage } from './storage'
 import { initList, type Format, type Source } from './list'
-import type { Shot } from './scanner'
+import type { ScanResult, Shot } from './scanner'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const input = $<HTMLInputElement>('digits')
@@ -155,11 +155,7 @@ async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number
  * читает уже здесь, в фоне: так видно, насколько он справляется
  */
 async function saveScan(
-  text: string,
-  source: Source,
-  frame: HTMLCanvasElement,
-  read: string | undefined,
-  ms: number | undefined,
+  { text, source, frame, read, ms, decoder }: ScanResult & { frame: HTMLCanvasElement },
   readDigits: (f: HTMLCanvasElement) => Promise<string>,
 ): Promise<number | null> {
   const kind = source === 'barcode' ? 'barcode' : 'ocr'
@@ -175,6 +171,7 @@ async function saveScan(
       read: read ?? (await readDigits(frame)),
       taken: text,
       ms,
+      decoder,
     })
   } catch (err) {
     console.error('journal', err)
@@ -447,8 +444,10 @@ $('scan').addEventListener('click', async () => {
         torch: $<HTMLButtonElement>('scanTorch'),
         zoom: $<HTMLButtonElement>('scanZoom'),
       },
-      ({ text, source, frame, read, ms }) => {
-        const saved = frame ? saveScan(text, source, frame, read, ms, readDigitsText) : null
+      ({ text, source, frame, read, ms, decoder }) => {
+        const saved = frame
+          ? saveScan({ text, source, frame, read, ms, decoder }, readDigitsText)
+          : null
         if (batch) {
           const { number, duplicateOf } = list.addCode(text, source)
           batchAdded++

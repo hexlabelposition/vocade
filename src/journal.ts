@@ -45,6 +45,8 @@ export interface ScanSample {
   taken: string
   /** сколько мс ушло на считывание (от включения камеры или прошлого кода в серии) */
   ms?: number
+  /** кто прочитал штрихкод: встроенный в браузер детектор или ZXing */
+  decoder?: 'native' | 'zxing'
   verdict?: 'ok' | 'wrong'
   /** правильные цифры, если verdict === 'wrong' */
   expected?: string

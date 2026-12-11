@@ -290,7 +290,12 @@ function renderScan(s: ScanSample): HTMLLIElement {
     el(
       'div',
       'entry-meta',
-      `${new Date(s.at).toLocaleString('ru')} · ${s.kind === 'barcode' ? 'штрихкод' : 'цифры'}` +
+      `${new Date(s.at).toLocaleString('ru')} · ` +
+        (s.kind === 'ocr'
+          ? 'цифры'
+          : s.decoder === 'native'
+            ? 'штрихкод (системный)'
+            : 'штрихкод (ZXing)') +
         (s.ms === undefined ? '' : ` · за ${seconds(s.ms)}`),
     ),
   )

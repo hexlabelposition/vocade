@@ -66,6 +66,8 @@ export interface ScanResult {
   read?: string
   /** сколько мс ушло на считывание: от включения камеры, в серии — от прошлого кода */
   ms?: number
+  /** кто прочитал штрихкод */
+  decoder?: BarcodeDecoder
 }
 
 export interface ScannerUi {
@@ -272,6 +274,39 @@ export async function decodeBarcode(img: ImageData): Promise<string | null> {
   const [hit] = await readBarcodes(img, READER)
   return hit?.isValid && hit.text ? hit.text : null
 }
+
+export type BarcodeDecoder = 'native' | 'zxing'
+
+interface NativeDetector {
+  detect(src: ImageData): Promise<{ rawValue: string }[]>
+}
+let nativeDetector: Promise<NativeDetector | null> | null = null
+
+/**
+ * Встроенный в браузер BarcodeDetector (Chrome на Android — ML Kit): работает
+ * вне главного потока и быстрее ZXing в wasm. null — его нет или он не умеет
+ * Code128 (десктопный Chrome на Linux/Windows, Firefox, Safari).
+ */
+function getNativeDetector(): Promise<NativeDetector | null> {
+  nativeDetector ??= (async () => {
+    type Ctor = (new (o: { formats: string[] }) => NativeDetector) & {
+      getSupportedFormats(): Promise<string[]>
+    }
+    const BD = (window as unknown as { BarcodeDetector?: Ctor }).BarcodeDetector
+    if (!BD) return null
+    try {
+      if (!(await BD.getSupportedFormats()).includes('code_128')) return null
+      return new BD({ formats: ['code_128'] })
+    } catch {
+      return null
+    }
+  })()
+  return nativeDetector
+}
+
+// со встроенным детектором ZXing всё равно пробуем на каждом таком кадре: он
+// с tryHarder вытягивает повреждённые коды, которые ML Kit может не взять
+const ZXING_EVERY = 4
 
 /**
  * Цифры в строке на картинке или null. Уверенность Tesseract не используем: на
@@ -514,21 +549,37 @@ export async function startScanner(
   }
   const paused = () => performance.now() < pausedUntil
 
-  // штрихкод: кадр за кадром, как можно чаще
+  // штрихкод: кадр за кадром, как можно чаще. Встроенный детектор — на каждом
+  // кадре, ZXing — на каждом ZXING_EVERY-м (без встроенного — тоже на каждом)
   const barcodeLoop = async () => {
+    const native = await getNativeDetector()
+    let n = 0
     while (!stopped) {
       if (ui.video.readyState >= 2 && !paused()) {
         try {
-          const text = await decodeBarcode(grab(ui.video, ui.frame, barcodeCanvas))
-          if (text) {
+          const img = grab(ui.video, ui.frame, barcodeCanvas)
+          let text: string | null = null
+          let decoder: BarcodeDecoder = 'native'
+          if (native) {
+            const [hit] = await native.detect(img).catch((err) => {
+              console.warn('BarcodeDetector', err)
+              return []
+            })
+            text = hit?.rawValue || null
+          }
+          if (!text && (!native || n++ % ZXING_EVERY === 0)) {
+            text = await decodeBarcode(img)
+            decoder = 'zxing'
+          }
+          if (text && !stopped) {
             // полоса цифр в тот же момент: цифры под штрихкодом обычно совпадают с
             // кодом, это размеченный пример для журнала
             const frame = document.createElement('canvas')
             grab(ui.video, ui.digitsZone, frame, 64)
-            finish({ text, source: 'barcode', frame })
+            finish({ text, source: 'barcode', frame, decoder })
           }
         } catch (err) {
-          console.error('zxing', err)
+          console.error('barcode', err)
         }
       }
       await new Promise((r) => setTimeout(r, 30))
