@@ -29,6 +29,8 @@ const READER: ReaderOptions = {
 const OCR_AGREE = 3
 // столько последних распознаваний помним для голосования
 const OCR_WINDOW = 6
+// в серии после добавления кода даём время навести камеру на следующий
+const BATCH_COOLDOWN_MS = 1200
 const OCR_MIN_LEN = 4
 const OCR_MAX_LEN = 24
 
@@ -126,10 +128,16 @@ function grab(video: HTMLVideoElement, el: HTMLElement, canvas: HTMLCanvasElemen
 /**
  * Включает камеру и сканирует, пока не найдёт код, не нажмут «Взять» или
  * не вызовут stop(). Промис отклоняется, если камера недоступна.
+ *
+ * Серия (batch() === true): камера не закрывается, onResult вызывается на каждый
+ * новый код. Тот же код подряд повторно не отдаём, пока не попадётся другой.
+ * Цифры в серии сами не принимаются, только кнопкой «Взять»: иначе неточное
+ * распознавание той же этикетки добавило бы лишний код.
  */
 export async function startScanner(
   ui: ScannerUi,
   onResult: (r: ScanResult) => void,
+  batch: () => boolean = () => false,
 ): Promise<{ stop(): void }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
@@ -149,6 +157,8 @@ export async function startScanner(
   const ocrCanvas = document.createElement('canvas')
   const ocrReads: string[] = []
   let candidate = ''
+  let lastText = '' // последний отданный код — для серии
+  let pausedUntil = 0
 
   setupCameraControls(track, ui)
   ui.take.hidden = true
@@ -156,18 +166,37 @@ export async function startScanner(
 
   const finish = (r: ScanResult) => {
     if (stopped) return
-    stop()
+    if (!batch()) {
+      stop()
+      onResult(r)
+      return
+    }
+    if (r.text === lastText) return
+    lastText = r.text
+    pausedUntil = performance.now() + BATCH_COOLDOWN_MS
+    ocrReads.length = 0
+    candidate = ''
+    ui.take.hidden = true
+    ui.frame.classList.remove('hit')
+    void ui.frame.offsetWidth // перезапуск анимации вспышки
+    ui.frame.classList.add('hit')
     onResult(r)
   }
-  ui.take.onclick = () => candidate && finish({ text: candidate, source: 'ocr' })
+  ui.take.onclick = () => {
+    if (!candidate) return
+    // «Взять» — осознанный выбор, повтор разрешаем
+    lastText = ''
+    finish({ text: candidate, source: 'ocr' })
+  }
+  const paused = () => performance.now() < pausedUntil
 
   // штрихкод: кадр за кадром, как можно чаще
   const barcodeLoop = async () => {
     while (!stopped) {
-      if (ui.video.readyState >= 2) {
+      if (ui.video.readyState >= 2 && !paused()) {
         try {
           const text = await decodeBarcode(grab(ui.video, ui.frame, barcodeCanvas))
-          if (text) return finish({ text, source: 'barcode' })
+          if (text) finish({ text, source: 'barcode' })
         } catch (err) {
           console.error('zxing', err)
         }
@@ -186,20 +215,25 @@ export async function startScanner(
       return
     }
     while (!stopped) {
-      if (ui.video.readyState >= 2) {
+      if (ui.video.readyState >= 2 && !paused()) {
         try {
           grab(ui.video, ui.digitsZone, ocrCanvas, 64)
           const digits = await recognizeDigits(ocrCanvas)
           if (stopped) return
-          if (digits) {
+          // в серии цифры уже добавленного кода не предлагаем
+          if (digits && !(batch() && digits === lastText) && !paused()) {
             ocrReads.push(digits)
             if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
             const votes = ocrReads.filter((d) => d === digits).length
             candidate = digits
             ui.take.hidden = false
             ui.take.textContent = `Взять ${digits}`
-            ui.status.textContent = `Цифры: ${digits} (${votes}/${OCR_AGREE})`
-            if (votes >= OCR_AGREE) return finish({ text: digits, source: 'ocr' })
+            if (batch()) {
+              ui.take.textContent = `Добавить ${digits}`
+            } else {
+              ui.status.textContent = `Цифры: ${digits} (${votes}/${OCR_AGREE})`
+              if (votes >= OCR_AGREE) finish({ text: digits, source: 'ocr' })
+            }
           }
         } catch (err) {
           console.error('tesseract', err)

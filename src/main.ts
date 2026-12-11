@@ -279,7 +279,30 @@ micBtn.addEventListener('click', async () => {
 
 // --- сканер с камеры ---
 const scannerEl = $<HTMLDivElement>('scanner')
+const scanStatus = $<HTMLParagraphElement>('scanStatus')
 let scanner: { stop(): void } | null = null
+
+// серия: камера не закрывается, каждый код сразу уходит в список
+const batchBtn = $<HTMLButtonElement>('scanBatch')
+const scanDone = $<HTMLButtonElement>('scanDone')
+let batch = storage.get('scanBatch') === '1'
+let batchAdded = 0
+
+function syncBatch() {
+  batchBtn.setAttribute('aria-pressed', String(batch))
+  scanDone.hidden = !batch
+  scanStatus.textContent = batch
+    ? batchAdded
+      ? `Серия: добавлено ${batchAdded}. Наведи на следующий код`
+      : 'Серия: каждый считанный код сразу добавляется в список'
+    : 'Наведи рамку на штрихкод, цифры — в нижнюю полосу'
+}
+batchBtn.addEventListener('click', () => {
+  batch = !batch
+  storage.set('scanBatch', batch ? '1' : '0')
+  syncBatch()
+})
+scanDone.addEventListener('click', () => closeScanner())
 
 function closeScanner(fromHistory = false) {
   if (scannerEl.hidden) return
@@ -302,7 +325,9 @@ $('scan').addEventListener('click', async () => {
   }
   hideReview()
   statusEl.textContent = ''
-  const status = $<HTMLParagraphElement>('scanStatus')
+  const status = scanStatus
+  batchAdded = 0
+  syncBatch() // состояние кнопки серии
   status.textContent = 'Включаю камеру…'
   scannerEl.hidden = false
   history.pushState({ scanner: true }, '')
@@ -322,6 +347,14 @@ $('scan').addEventListener('click', async () => {
         zoom: $<HTMLButtonElement>('scanZoom'),
       },
       ({ text, source }) => {
+        if (batch) {
+          const { number, duplicateOf } = list.addCode(text, source)
+          batchAdded++
+          navigator.vibrate?.(40)
+          status.textContent =
+            `✓ №${number}: ${text}` + (duplicateOf ? ` (такой уже есть, №${duplicateOf})` : '')
+          return
+        }
         closeScanner()
         // отсканированный код — целый код, поэтому заменяет поле, а не дописывается
         input.value = text
@@ -332,9 +365,13 @@ $('scan').addEventListener('click', async () => {
         partialEl.textContent =
           source === 'barcode' ? 'Считано со штрихкода' : 'Распознано по цифрам — проверь'
       },
+      () => batch,
     )
     if (scannerEl.hidden) s.stop()
-    else scanner = s
+    else {
+      scanner = s
+      syncBatch() // заменяет подсказку сканера подсказкой с учётом серии
+    }
   } catch (err) {
     console.error(err)
     closeScanner()

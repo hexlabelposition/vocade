@@ -297,6 +297,17 @@ export function initList(host: ListHost) {
   render()
 
   return {
+    /**
+     * Добавить код сразу, без поля и без подтверждения повтора (серия в сканере).
+     * Возвращает номер в списке и номер такого же кода, если он уже был.
+     */
+    addCode(code: string, source: Source): { number: number; duplicateOf: number | null } {
+      const dup = items.findIndex((x) => x.code === code)
+      items.push({ id: Date.now(), code, source })
+      save()
+      render()
+      return { number: items.length, duplicateOf: dup >= 0 ? dup + 1 : null }
+    },
     /** поле очистили руками — правка элемента отменяется */
     onFieldCleared() {
       if (editingId === null) return
