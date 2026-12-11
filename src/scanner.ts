@@ -162,7 +162,7 @@ export async function startScanner(
 
   setupCameraControls(track, ui)
   ui.take.hidden = true
-  ui.status.textContent = 'Наведи рамку на штрихкод, цифры — в нижнюю полосу'
+  ui.status.textContent = 'Наведи на штрихкод или просто на цифры — их в нижнюю полосу'
 
   const finish = (r: ScanResult) => {
     if (stopped) return
