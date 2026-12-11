@@ -74,8 +74,18 @@ const W = 400
 const H = 80
 const FONTS = ['sans-serif', 'monospace', 'serif', 'Arial Narrow, sans-serif']
 
-type Distort = 'чисто' | 'размыто' | 'шум' | 'экран' | 'наклон' | 'мелко' | 'группы'
-const DISTORTS: Distort[] = ['чисто', 'размыто', 'шум', 'экран', 'наклон', 'мелко', 'группы']
+type Distort = 'чисто' | 'размыто' | 'шум' | 'экран' | 'наклон' | 'мелко' | 'группы' | 'смаз'
+// новые виды — только в конец: иначе поменяются кадры уже существующих
+const DISTORTS: Distort[] = [
+  'чисто',
+  'размыто',
+  'шум',
+  'экран',
+  'наклон',
+  'мелко',
+  'группы',
+  'смаз',
+]
 
 function digitsOf(r: () => number, n: number): string {
   let s = ''
@@ -113,7 +123,14 @@ function synthSample(r: () => number, d: Distort): Sample {
   ctx.textBaseline = 'middle'
   ctx.fillStyle = `rgb(${fg},${fg},${fg})`
   if (d === 'размыто') ctx.filter = `blur(${0.8 + r() * 1.2}px)`
-  ctx.fillText(text, 0, 0)
+  if (d === 'смаз') {
+    // рука дрогнула: текст размазан по горизонтали на 3–14 px
+    const len = 3 + r() * 11
+    const steps = Math.ceil(len)
+    ctx.globalAlpha = 1 / steps
+    for (let i = 0; i < steps; i++) ctx.fillText(text, (i / steps - 0.5) * len, 0)
+    ctx.globalAlpha = 1
+  } else ctx.fillText(text, 0, 0)
   ctx.restore()
   if (d === 'шум' || d === 'экран') {
     const img = ctx.getImageData(0, 0, W, H)
