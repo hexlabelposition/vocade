@@ -74,7 +74,8 @@ const W = 400
 const H = 80
 const FONTS = ['sans-serif', 'monospace', 'serif', 'Arial Narrow, sans-serif']
 
-type Distort = 'чисто' | 'размыто' | 'шум' | 'экран' | 'наклон' | 'мелко' | 'группы' | 'смаз'
+type Distort =
+  'чисто' | 'размыто' | 'шум' | 'экран' | 'наклон' | 'мелко' | 'группы' | 'смаз' | 'бумага'
 // новые виды — только в конец: иначе поменяются кадры уже существующих
 const DISTORTS: Distort[] = [
   'чисто',
@@ -85,6 +86,7 @@ const DISTORTS: Distort[] = [
   'мелко',
   'группы',
   'смаз',
+  'бумага',
 ]
 
 function digitsOf(r: () => number, n: number): string {
@@ -118,11 +120,14 @@ function synthSample(r: () => number, d: Distort): Sample {
   ctx.save()
   ctx.translate(W / 2 + (r() - 0.5) * 20, H / 2 + (r() - 0.5) * 8)
   if (d === 'наклон') ctx.rotate((r() - 0.5) * 0.1) // ±3°
+  // наклейка снята не прямо: перспективу приближаем сдвигом и сжатием
+  if (d === 'бумага') ctx.transform(1, (r() - 0.5) * 0.08, (r() - 0.5) * 0.5, 0.8 + r() * 0.2, 0, 0)
   ctx.scale(fit, 1)
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = `rgb(${fg},${fg},${fg})`
   if (d === 'размыто') ctx.filter = `blur(${0.8 + r() * 1.2}px)`
+  if (d === 'бумага') ctx.filter = `blur(${0.3 + r() * 0.7}px)`
   if (d === 'смаз') {
     // рука дрогнула: текст размазан по горизонтали на 3–14 px
     const len = 3 + r() * 11
@@ -151,7 +156,59 @@ function synthSample(r: () => number, d: Distort): Sample {
       }
     ctx.putImageData(img, 0, 0)
   }
+  if (d === 'бумага') paperLight(ctx, r)
   return { group: d, truth, canvas: c }
+}
+
+/**
+ * Свет на наклейке, снятой вживую: неровное освещение (с одного края темнее),
+ * тень от руки или телефона, блик от лампы и фактура бумаги
+ */
+function paperLight(ctx: CanvasRenderingContext2D, r: () => number) {
+  ctx.save()
+  // освещение: затемнение к случайному краю
+  ctx.globalCompositeOperation = 'multiply'
+  const dark = 140 + r() * 80
+  const g = ctx.createLinearGradient(r() < 0.5 ? 0 : W, r() * H, r() < 0.5 ? W : 0, r() * H)
+  g.addColorStop(0, `rgb(${dark},${dark},${dark - 10})`)
+  g.addColorStop(1, '#fff')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, W, H)
+  // тень: мягкая тёмная полоса через часть полосы
+  if (r() < 0.6) {
+    const x = r() * W
+    const w = 60 + r() * 140
+    const sh = ctx.createLinearGradient(x - w, 0, x + w, 0)
+    const k = 120 + r() * 60
+    sh.addColorStop(0, '#fff')
+    sh.addColorStop(0.5, `rgb(${k},${k},${k})`)
+    sh.addColorStop(1, '#fff')
+    ctx.fillStyle = sh
+    ctx.fillRect(0, 0, W, H)
+  }
+  // блик: светлое пятно, частично гасит цифры (глянцевая наклейка)
+  if (r() < 0.6) {
+    ctx.globalCompositeOperation = 'screen'
+    const x = r() * W
+    const y = r() * H
+    const rad = 20 + r() * 50
+    const gl = ctx.createRadialGradient(x, y, 0, x, y, rad)
+    gl.addColorStop(0, `rgba(255,255,255,${0.5 + r() * 0.35})`)
+    gl.addColorStop(1, 'rgba(255,255,255,0)')
+    ctx.fillStyle = gl
+    ctx.fillRect(0, 0, W, H)
+  }
+  ctx.restore()
+  // фактура бумаги и шум матрицы
+  const img = ctx.getImageData(0, 0, W, H)
+  const p = img.data
+  for (let i = 0; i < p.length; i += 4) {
+    const v = (r() - 0.5) * 16
+    p[i] += v
+    p[i + 1] += v
+    p[i + 2] += v
+  }
+  ctx.putImageData(img, 0, 0)
 }
 
 export function synthSet(perGroup = 20, seed = 1): Sample[] {
