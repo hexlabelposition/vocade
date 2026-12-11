@@ -1,14 +1,27 @@
 import './style.css'
 import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
-import { createIcons, Delete, Flashlight, Hash, Keyboard, ScanBarcode, Trash2, X } from 'lucide'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  createIcons,
+  Delete,
+  Flashlight,
+  Hash,
+  Keyboard,
+  ListPlus,
+  Play,
+  ScanBarcode,
+  Trash2,
+  X,
+} from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
 import { addEntry, encodeWav, type WordInfo } from './journal'
 import { audioProcessing, hideReview, showReview } from './journal-ui'
 import { storage } from './storage'
-
-type Format = 'CODE128' | 'QR'
+import { initList, type Format, type Source } from './list'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const input = $<HTMLInputElement>('digits')
@@ -23,6 +36,8 @@ const formatButtons = document.querySelectorAll<HTMLButtonElement>('[data-format
 
 let format: Format = storage.get('format') === 'QR' ? 'QR' : 'CODE128'
 let listener: Listener | null = null
+/** откуда взялось содержимое поля — для иконки в списке */
+let fieldSource: Source = 'manual'
 
 // Code128 кодирует только ASCII, поэтому кириллицу и прочее из поля убираем
 const NOT_ASCII = /[^\x20-\x7e]/g
@@ -32,6 +47,8 @@ async function render() {
   if (input.value !== value) input.value = value
 
   const empty = value.length === 0
+  // пустое поле начинается заново: что дальше введут руками, то и «вручную»
+  if (empty) fieldSource = 'manual'
   placeholder.hidden = !empty
   barcodeEl.style.display = !empty && format === 'CODE128' ? '' : 'none'
   qrEl.hidden = empty || format !== 'QR'
@@ -89,6 +106,7 @@ function onPhrase(s: Session, text: string, words: WordInfo[]) {
   if (value === input.value) return
   input.value = value
   void render()
+  fieldSource = 'voice'
   navigator.vibrate?.(30)
 }
 
@@ -167,12 +185,32 @@ $('backspace').addEventListener('click', () => {
   void render()
   onManualEdit()
 })
-$('clear').addEventListener('click', () => {
+function clearField() {
   input.value = ''
   partialEl.innerHTML = '&nbsp;'
   void render()
   onManualEdit()
   hideReview()
+}
+$('clear').addEventListener('click', () => {
+  clearField()
+  list.onFieldCleared()
+})
+
+const list = initList({
+  field: () => ({ code: input.value, source: fieldSource }),
+  setField(code, source) {
+    input.value = code
+    void render()
+    fieldSource = source
+    onManualEdit()
+    hideReview()
+  },
+  clearField,
+  format: () => format,
+  status: (text) => {
+    partialEl.textContent = text
+  },
 })
 
 function resetMic() {
@@ -288,6 +326,7 @@ $('scan').addEventListener('click', async () => {
         // отсканированный код — целый код, поэтому заменяет поле, а не дописывается
         input.value = text
         void render()
+        fieldSource = source
         onManualEdit()
         navigator.vibrate?.([30, 50, 30])
         partialEl.textContent =
@@ -321,7 +360,22 @@ if (vv) {
 }
 
 // --- старт ---
-createIcons({ icons: { Delete, Flashlight, Hash, Keyboard, ScanBarcode, Trash2, X } })
+createIcons({
+  icons: {
+    Check,
+    ChevronLeft,
+    ChevronRight,
+    Delete,
+    Flashlight,
+    Hash,
+    Keyboard,
+    ListPlus,
+    Play,
+    ScanBarcode,
+    Trash2,
+    X,
+  },
+})
 setFormat(format)
 // кнопка доступна сразу, а спиннер в ней показывает, что модель ещё грузится
 loadModel()

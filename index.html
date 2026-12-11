@@ -58,6 +58,9 @@
         <button id="kbdText" class="ghost icon" aria-label="Полная клавиатура" title="Текст">
           <i data-lucide="keyboard"></i>
         </button>
+        <button id="listAdd" class="ghost list-add">
+          <i data-lucide="list-plus"></i><span id="listAddLabel">В список</span>
+        </button>
       </div>
 
       <p class="partial" id="partial">&nbsp;</p>
@@ -78,6 +81,18 @@
           />
           <button type="submit" class="ok">Сохранить</button>
         </form>
+      </section>
+
+      <!-- список кодов для показа по очереди -->
+      <section class="list" id="list" hidden>
+        <header class="list-head">
+          <span id="listTitle">Список</span>
+          <button id="listShow" class="ghost small list-show">
+            <i data-lucide="play"></i><span>Показать</span>
+          </button>
+          <button id="listClear" class="ghost small danger">Очистить</button>
+        </header>
+        <ol class="list-items" id="listItems"></ol>
       </section>
 
       <div class="actions">
@@ -112,6 +127,28 @@
         <p class="scan-status" id="scanStatus"></p>
         <button id="scanTake" class="scan-take" hidden></button>
       </div>
+    </div>
+
+    <!-- показ списка по очереди: крупный код на белом, листать кнопками, тапом или свайпом -->
+    <div class="show" id="show" hidden>
+      <header class="show-head">
+        <span id="showCounter"></span>
+        <button id="showClose" class="show-btn" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+      <div class="show-code" id="showCode">
+        <svg id="showBarcode"></svg>
+        <div id="showQr" hidden></div>
+      </div>
+      <footer class="show-nav">
+        <button id="showPrev" class="show-btn" aria-label="Предыдущий">
+          <i data-lucide="chevron-left"></i>
+        </button>
+        <button id="showNext" class="show-btn primary" aria-label="Следующий">
+          <i data-lucide="chevron-right"></i><i data-lucide="check"></i>
+        </button>
+      </footer>
     </div>
 
     <dialog id="journal" class="journal">

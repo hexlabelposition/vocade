@@ -498,3 +498,196 @@ button.danger {
   color: #fff;
   cursor: pointer;
 }
+
+/* --- список --- */
+.list-add {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  font-size: 15px;
+}
+.list-add svg,
+.list-show svg {
+  width: 18px;
+  height: 18px;
+}
+.list {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.list-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.list-head > span {
+  flex: 1;
+  font-weight: 600;
+}
+button.ghost.list-show {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.list-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 32vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.list-item {
+  display: flex;
+  align-items: stretch;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.list-item.editing {
+  outline: 2px solid var(--accent);
+}
+.list-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.list-num {
+  color: var(--muted);
+  min-width: 1.6em;
+}
+.list-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  letter-spacing: 0.5px;
+}
+/* уже показанные в режиме показа — приглушены */
+.list-item.shown .list-code {
+  color: var(--muted);
+}
+.list-src {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.list-del {
+  flex: none;
+  width: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.list-del svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* --- показ по очереди --- */
+.show {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: #fff;
+  color: #111;
+  display: flex;
+  flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+}
+.show[hidden] {
+  display: none;
+}
+.show-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 22px;
+  font-weight: 600;
+}
+.show-code {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  touch-action: pan-y;
+  user-select: none;
+}
+#showBarcode {
+  width: 100%;
+  max-height: 60vh;
+  height: auto;
+}
+#showQr svg {
+  width: min(86vw, 60vh);
+  height: auto;
+  display: block;
+}
+.show-nav {
+  display: flex;
+  gap: 12px;
+}
+.show-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #111;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.show-nav .show-btn {
+  flex: 1;
+  height: 64px;
+}
+.show-btn svg {
+  width: 28px;
+  height: 28px;
+}
+.show-btn:disabled {
+  opacity: 0.35;
+}
+.show-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+/* на последнем коде стрелка «дальше» превращается в галочку «готово» */
+#showNext .lucide-check,
+#showNext.done .lucide-chevron-right {
+  display: none;
+}
+#showNext.done .lucide-check {
+  display: block;
+}
+#showNext.done {
+  background: #16a34a;
+  border-color: #16a34a;
+}
