@@ -12,6 +12,8 @@ PWA: продиктуй цифры по-русски или наведи кам�
 - `bun run test` — юнит-тесты: `scripts/test-numbers.ts`, `scripts/test-photo-numbers.ts`
 - `bun run bench [экспорт-журнала.json] [--only-journal]` — точность и скорость OCR полосы цифр в
   headless Chrome (системный, путь в `CHROME`); `bench.html` в сборку не входит
+- `bun run e2e [--dev | --preview]` — сканер с фейковой камерой: Code128, цифры, тире,
+  проверка результата и журнала; без флага — dev и свежая сборка. Нужны Chrome и ffmpeg
 - `bun run build`, `bun run format:check`
 
 Перед коммитом: typecheck, test, format:check; если трогал OCR — ещё bench.
@@ -62,3 +64,7 @@ Chrome умеет подставлять видео вместо камеры:
 `vocade-journal`, store `scans`). Проверять и dev, и собранную версию (`vite preview`): воркеры и
 wasm в сборке ведут себя иначе. Сравнение «до/после» — из отдельной копии (`git archive HEAD`), не
 через `git stash`.
+
+Готовый драйвер — `scripts/e2e.ts`, запуск `bun run e2e` (нужен `ffmpeg` с `drawtext`). Он сам
+создаёт видео и временные профили, поднимает Vite и проверяет dev + свежую сборку. Добавлять
+сценарии туда, а не писать DevTools-драйвер заново. Это не заменяет проверку на Android.
