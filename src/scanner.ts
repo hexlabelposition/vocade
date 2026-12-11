@@ -60,6 +60,10 @@ export type ScanSource = 'barcode' | 'ocr'
 export interface ScanResult {
   text: string
   source: ScanSource
+  /** полоса цифр в этот момент, до растяжки контраста — для журнала */
+  frame?: HTMLCanvasElement
+  /** что Tesseract прочитал на этом кадре (числа через пробел); у штрихкода не задано */
+  read?: string
 }
 
 export interface ScannerUi {
@@ -292,6 +296,23 @@ export async function recognizeDigits(
 }
 
 /**
+ * Что Tesseract читает на кадре полосы (числа через пробел, '' — ничего). Кадр
+ * не меняется. Для журнала: прочитал ли он цифры под найденным штрихкодом
+ */
+export async function readDigitsText(frame: HTMLCanvasElement): Promise<string> {
+  const read = await recognizeDigits(copyCanvas(frame))
+  return read ? read.groups.join(' ') : ''
+}
+
+function copyCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const c = document.createElement('canvas')
+  c.width = src.width
+  c.height = src.height
+  c.getContext('2d')!.drawImage(src, 0, 0)
+  return c
+}
+
+/**
  * Серое с растянутым контрастом: самые тёмные 2% — в чёрное, самые светлые 2% —
  * в белое. Снятый камерой экран — это серые цифры на сером фоне, и Tesseract
  * теряет и склеивает числа. На фото монитора с телефона строку «5 63 84 75 71 13»
@@ -389,6 +410,16 @@ export async function startScanner(
   const barcodeCanvas = document.createElement('canvas')
   const ocrCanvas = document.createElement('canvas')
   const ocrReads: string[] = []
+  // кадры последних распознаваний, до растяжки контраста: для журнала
+  const ocrFrames: { digits: string; read: string; frame: HTMLCanvasElement }[] = []
+  /** кадр, на котором прочитаны эти цифры (самый свежий), и что на нём прочитано */
+  const frameFor = (text: string) => {
+    for (let i = ocrFrames.length - 1; i >= 0; i--) {
+      const f = ocrFrames[i]
+      if (f.digits.includes(text)) return { frame: f.frame, read: f.read }
+    }
+    return {}
+  }
   let lastText = '' // последний отданный код — для серии
   let pausedUntil = 0
 
@@ -425,6 +456,7 @@ export async function startScanner(
     lastText = r.text
     pausedUntil = performance.now() + BATCH_COOLDOWN_MS
     ocrReads.length = 0
+    ocrFrames.length = 0
     hidePick()
     ui.frame.classList.remove('hit')
     void ui.frame.offsetWidth // перезапуск анимации вспышки
@@ -434,7 +466,7 @@ export async function startScanner(
   // выбор человека — осознанный, повтор в серии разрешаем
   const take = (text: string) => {
     lastText = ''
-    finish({ text, source: 'ocr' })
+    finish({ text, source: 'ocr', ...frameFor(text) })
   }
 
   /** Кнопки для распознанной строки: одна «Взять» или «Целиком» + каждое число */
@@ -483,7 +515,13 @@ export async function startScanner(
       if (ui.video.readyState >= 2 && !paused()) {
         try {
           const text = await decodeBarcode(grab(ui.video, ui.frame, barcodeCanvas))
-          if (text) finish({ text, source: 'barcode' })
+          if (text) {
+            // полоса цифр в тот же момент: цифры под штрихкодом обычно совпадают с
+            // кодом, это размеченный пример для журнала
+            const frame = document.createElement('canvas')
+            grab(ui.video, ui.digitsZone, frame, 64)
+            finish({ text, source: 'barcode', frame })
+          }
         } catch (err) {
           console.error('zxing', err)
         }
@@ -507,8 +545,13 @@ export async function startScanner(
       if (ui.video.readyState >= 2 && !paused()) {
         try {
           grab(ui.video, ui.digitsZone, ocrCanvas, 64)
+          const frame = copyCanvas(ocrCanvas) // recognizeDigits растягивает контраст на месте
           const read = await recognizeDigits(ocrCanvas)
           if (stopped) return
+          if (read) {
+            ocrFrames.push({ digits: read.digits, read: read.groups.join(' '), frame })
+            if (ocrFrames.length > OCR_WINDOW) ocrFrames.shift()
+          }
           // в серии цифры уже добавленного кода не предлагаем
           if (read && !(batch() && read.digits === lastText) && !paused()) {
             const { digits, groups, center } = read
@@ -543,7 +586,7 @@ export async function startScanner(
               if (!oneCode) multiSince ||= now
               const early = !oneCode && now - multiSince < OCR_MULTI_MIN_MS
               if (votes >= need && !truncated && !early && now >= touchUntil)
-                finish({ text: center ?? digits, source: 'ocr' })
+                finish({ text: center ?? digits, source: 'ocr', ...frameFor(center ?? digits) })
             }
           }
         } catch (err) {

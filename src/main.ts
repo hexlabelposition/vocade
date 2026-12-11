@@ -22,8 +22,8 @@ import {
 } from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
-import { addEntry, encodeWav, type WordInfo } from './journal'
-import { audioProcessing, hideReview, showReview } from './journal-ui'
+import { addEntry, addScan, encodeWav, type WordInfo } from './journal'
+import { audioProcessing, hideReview, reviewScan, reviewVoice, showReview } from './journal-ui'
 import { storage } from './storage'
 import { initList, type Format, type Source } from './list'
 import type { Shot } from './scanner'
@@ -138,7 +138,7 @@ async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number
     })
     // если пользователь уже начал новую запись, карточку старой не показываем
     if (session) return
-    showReview(id, s.phrases, recognized, (expected) => {
+    showReview(s.phrases.join(' | '), recognized, reviewVoice(id), (expected) => {
       // исправляем и поле, если оно ещё не менялось после этой записи
       if (input.value === s.base + recognized) {
         input.value = s.base + expected
@@ -147,6 +147,36 @@ async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number
     })
   } catch (err) {
     console.error('journal', err)
+  }
+}
+
+/**
+ * Кадр полосы цифр — в журнал сканера. У штрихкода цифры под ним Tesseract
+ * читает уже здесь, в фоне: так видно, насколько он справляется
+ */
+async function saveScan(
+  text: string,
+  source: Source,
+  frame: HTMLCanvasElement,
+  read: string | undefined,
+  readDigits: (f: HTMLCanvasElement) => Promise<string>,
+): Promise<number | null> {
+  const kind = source === 'barcode' ? 'barcode' : 'ocr'
+  // штрихкод с буквами по цифрам не проверить
+  if (kind === 'barcode' && !/^\d{4,24}$/.test(text)) return null
+  try {
+    const image = await new Promise<Blob | null>((r) => frame.toBlob(r, 'image/jpeg', 0.9))
+    if (!image) return null
+    return await addScan({
+      at: Date.now(),
+      kind,
+      image,
+      read: read ?? (await readDigits(frame)),
+      taken: text,
+    })
+  } catch (err) {
+    console.error('journal', err)
+    return null
   }
 }
 
@@ -402,7 +432,7 @@ $('scan').addEventListener('click', async () => {
   history.pushState({ scanner: true }, '')
   try {
     // сканер (ZXing + Tesseract) — отдельный чанк, грузится только сейчас
-    const { startScanner } = await import('./scanner')
+    const { startScanner, readDigitsText } = await import('./scanner')
     if (scannerEl.hidden) return // закрыли, пока грузился модуль
     const s = await startScanner(
       {
@@ -415,7 +445,8 @@ $('scan').addEventListener('click', async () => {
         torch: $<HTMLButtonElement>('scanTorch'),
         zoom: $<HTMLButtonElement>('scanZoom'),
       },
-      ({ text, source }) => {
+      ({ text, source, frame, read }) => {
+        const saved = frame ? saveScan(text, source, frame, read, readDigitsText) : null
         if (batch) {
           const { number, duplicateOf } = list.addCode(text, source)
           batchAdded++
@@ -433,6 +464,16 @@ $('scan').addEventListener('click', async () => {
         navigator.vibrate?.([30, 50, 30])
         partialEl.textContent =
           source === 'barcode' ? 'Считано со штрихкода' : 'Распознано по цифрам — проверь'
+        // цифры с камеры — проверить, как диктовку: оценка пишется в журнал сканера
+        if (source === 'ocr' && saved)
+          void saved.then((id) => {
+            if (id === null || input.value !== text) return
+            showReview('камера', text, reviewScan(id), (expected) => {
+              if (input.value !== text) return
+              input.value = expected
+              void render()
+            })
+          })
       },
       () => batch,
       () => locked,

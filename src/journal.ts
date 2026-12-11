@@ -1,6 +1,7 @@
-// Журнал диктовок: что сказали, что распознали, верно ли. Хранится в IndexedDB
-// на устройстве, выгружается в JSON (вместе со звуком), чтобы разбирать ошибки
-// и сравнивать настройки или модели на одних и тех же записях.
+// Журнал диктовок и сканера: что сказали или сняли, что распознали, верно ли.
+// Хранится в IndexedDB на устройстве, выгружается в JSON (вместе со звуком и
+// кадрами), чтобы разбирать ошибки и сравнивать настройки или модели на одних и
+// тех же записях.
 
 export interface WordInfo {
   word: string
@@ -26,16 +27,58 @@ export interface Entry {
   audio?: Blob
 }
 
+/**
+ * Кадр полосы цифр из сканера. Правильный ответ бывает двух видов:
+ * - kind 'barcode': штрихкод прочитан (Code128 проверен контрольной суммой), а
+ *   цифры под ним обычно те же — готовый размеченный пример, человек не нужен;
+ * - kind 'ocr': цифры взяли по распознаванию; верно ли — отмечает человек.
+ */
+export interface ScanSample {
+  id: number
+  at: number
+  kind: 'barcode' | 'ocr'
+  /** полоса цифр как есть, до растяжки контраста (JPEG) */
+  image: Blob
+  /** что прочитал Tesseract на этом кадре, цифры с пробелами между числами; '' — ничего */
+  read: string
+  /** что взяли: код со штрихкода или принятые цифры */
+  taken: string
+  verdict?: 'ok' | 'wrong'
+  /** правильные цифры, если verdict === 'wrong' */
+  expected?: string
+}
+
+/** Правильные цифры кадра или null, если неизвестно (цифры ещё не оценены) */
+export function scanTruth(s: ScanSample): string | null {
+  if (s.kind === 'barcode') return s.taken
+  if (s.verdict === 'ok') return s.taken
+  if (s.verdict === 'wrong' && s.expected) return s.expected
+  return null
+}
+
+/** Прочитаны ли правильные цифры: они целиком есть среди чисел прочитанной строки */
+export function readMatches(read: string, truth: string): boolean {
+  return read.replace(/\D/g, '').includes(truth)
+}
+
 const DB_NAME = 'vocade-journal'
 const STORE = 'entries'
+const SCANS = 'scans'
+// кадры занимают место (~10–30 КБ): старые удаляем сверх этого числа
+const MAX_SCANS = 500
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
 function db(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1)
-    req.onupgradeneeded = () =>
-      req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true })
+    const req = indexedDB.open(DB_NAME, 2)
+    req.onupgradeneeded = () => {
+      const names = req.result.objectStoreNames
+      if (!names.contains(STORE))
+        req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true })
+      if (!names.contains(SCANS))
+        req.result.createObjectStore(SCANS, { keyPath: 'id', autoIncrement: true })
+    }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
@@ -45,8 +88,9 @@ function db(): Promise<IDBDatabase> {
 async function run<T>(
   mode: IDBTransactionMode,
   fn: (s: IDBObjectStore) => IDBRequest<T>,
+  name = STORE,
 ): Promise<T> {
-  const store = (await db()).transaction(STORE, mode).objectStore(STORE)
+  const store = (await db()).transaction(name, mode).objectStore(name)
   return new Promise((resolve, reject) => {
     const req = fn(store)
     req.onsuccess = () => resolve(req.result)
@@ -76,11 +120,37 @@ export async function listEntries(): Promise<Entry[]> {
 
 export async function clearEntries(): Promise<void> {
   await run('readwrite', (s) => s.clear())
+  await run('readwrite', (s) => s.clear(), SCANS)
 }
 
-/** Весь журнал одним JSON-файлом, звук — base64 WAV внутри */
+export async function addScan(e: Omit<ScanSample, 'id'>): Promise<number> {
+  const id = Number(await run('readwrite', (s) => s.add(e), SCANS))
+  // самые старые (меньшие id) — сверх MAX_SCANS
+  const keys = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys(), SCANS)
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SCANS)))
+    await run('readwrite', (s) => s.delete(k), SCANS)
+  return id
+}
+
+export async function updateScan(id: number, patch: Partial<ScanSample>): Promise<void> {
+  const e = await run<ScanSample | undefined>('readonly', (s) => s.get(id), SCANS)
+  if (!e) return
+  await run('readwrite', (s) => s.put({ ...e, ...patch }), SCANS)
+}
+
+export async function deleteScan(id: number): Promise<void> {
+  await run('readwrite', (s) => s.delete(id), SCANS)
+}
+
+/** новые сверху */
+export async function listScans(): Promise<ScanSample[]> {
+  const all = await run<ScanSample[]>('readonly', (s) => s.getAll(), SCANS)
+  return all.reverse()
+}
+
+/** Весь журнал одним JSON-файлом, звук и кадры — base64 (data: URL) внутри */
 export async function exportJournal(): Promise<Blob> {
-  const entries = await listEntries()
+  const [entries, scans] = await Promise.all([listEntries(), listScans()])
   const out = await Promise.all(
     entries.map(async ({ audio, ...e }) => ({
       ...e,
@@ -88,8 +158,16 @@ export async function exportJournal(): Promise<Blob> {
       audio: audio ? await blobToBase64(audio) : undefined,
     })),
   )
+  const scansOut = await Promise.all(
+    scans.map(async ({ image, ...e }) => ({
+      ...e,
+      time: new Date(e.at).toISOString(),
+      truth: scanTruth({ image, ...e }),
+      image: await blobToBase64(image),
+    })),
+  )
   const json = JSON.stringify(
-    { app: 'vocade', exportedAt: new Date().toISOString(), entries: out },
+    { app: 'vocade', exportedAt: new Date().toISOString(), entries: out, scans: scansOut },
     null,
     1,
   )

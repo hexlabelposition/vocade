@@ -1,10 +1,16 @@
 import {
   clearEntries,
   deleteEntry,
+  deleteScan,
   exportJournal,
   listEntries,
+  listScans,
+  readMatches,
+  scanTruth,
   updateEntry,
+  updateScan,
   type Entry,
+  type ScanSample,
 } from './journal'
 import { storage } from './storage'
 
@@ -35,17 +41,26 @@ const reviewActions = $<HTMLDivElement>('reviewActions')
 const reviewFix = $<HTMLFormElement>('reviewFix')
 const reviewExpected = $<HTMLInputElement>('reviewExpected')
 
-let reviewing: { id: number; onFix(expected: string): void } | null = null
+type Verdict = { verdict: 'ok' | 'wrong'; expected?: string }
+let reviewing: { save(v: Verdict): void; onFix(expected: string): void } | null = null
 
-/** onFix вызывается с правильными цифрами, если пользователь их ввёл */
+/** Оценка диктовки: записи голосового журнала */
+export const reviewVoice = (id: number) => (v: Verdict) => void updateEntry(id, v)
+/** Оценка цифр, взятых камерой: кадры сканера */
+export const reviewScan = (id: number) => (v: Verdict) => void updateScan(id, v)
+
+/**
+ * heard — что услышано (фразы) или откуда цифры; save пишет оценку в журнал;
+ * onFix вызывается с правильными цифрами, если пользователь их ввёл
+ */
 export function showReview(
-  id: number,
-  phrases: string[],
+  heard: string,
   recognized: string,
+  save: (v: Verdict) => void,
   onFix: (expected: string) => void,
 ) {
-  reviewing = { id, onFix }
-  reviewHeard.textContent = phrases.join(' | ')
+  reviewing = { save, onFix }
+  reviewHeard.textContent = heard
   reviewDigits.textContent = recognized || '—'
   reviewActions.hidden = false
   reviewFix.hidden = true
@@ -58,7 +73,7 @@ export function hideReview() {
 }
 
 $('reviewOk').addEventListener('click', () => {
-  if (reviewing) void updateEntry(reviewing.id, { verdict: 'ok', expected: undefined })
+  reviewing?.save({ verdict: 'ok', expected: undefined })
   hideReview()
 })
 $('reviewWrong').addEventListener('click', () => {
@@ -72,7 +87,7 @@ reviewFix.addEventListener('submit', (e) => {
   e.preventDefault()
   const expected = reviewExpected.value.replace(/\D/g, '')
   if (reviewing) {
-    void updateEntry(reviewing.id, { verdict: 'wrong', expected })
+    reviewing.save({ verdict: 'wrong', expected })
     if (expected) reviewing.onFix(expected)
   }
   reviewExpected.blur()
@@ -85,6 +100,8 @@ const dialog = $<HTMLDialogElement>('journal')
 const list = $<HTMLUListElement>('journalList')
 const stats = $<HTMLParagraphElement>('journalStats')
 const clearBtn = $<HTMLButtonElement>('journalClear')
+const scanStats = $<HTMLParagraphElement>('scanStats')
+const scanList = $<HTMLUListElement>('scanList')
 let audioUrls: string[] = []
 
 $('journalBtn').addEventListener('click', () => {
@@ -96,6 +113,7 @@ dialog.addEventListener('close', () => {
   audioUrls.forEach(URL.revokeObjectURL)
   audioUrls = []
   list.replaceChildren()
+  scanList.replaceChildren()
 })
 
 $('journalExport').addEventListener('click', async () => {
@@ -140,7 +158,7 @@ function percent(part: number, total: number) {
   return total ? `${Math.round((part / total) * 100)}%` : '—'
 }
 
-function statsLine(label: string, entries: Entry[]) {
+function statsLine(label: string, entries: { verdict?: string }[]) {
   const ok = entries.filter((e) => e.verdict === 'ok').length
   const wrong = entries.filter((e) => e.verdict === 'wrong').length
   return `${label}: ${entries.length} записей, оценено ${ok + wrong}, верно ${ok} (${percent(ok, ok + wrong)})`
@@ -164,6 +182,16 @@ async function renderJournal() {
   audioUrls.forEach(URL.revokeObjectURL)
   audioUrls = []
   list.replaceChildren(...entries.map(renderEntry))
+
+  const scans = await listScans()
+  const bar = scans.filter((s) => s.kind === 'barcode')
+  const barOk = bar.filter((s) => readMatches(s.read, s.taken)).length
+  const ocr = scans.filter((s) => s.kind === 'ocr')
+  scanStats.textContent = [
+    `Штрихкод: ${bar.length} кадров, цифры под ним прочитаны ${barOk} (${percent(barOk, bar.length)})`,
+    statsLine('Цифры камерой', ocr),
+  ].join('\n')
+  scanList.replaceChildren(...scans.map(renderScan))
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
@@ -239,6 +267,72 @@ function renderEntry(e: Entry): HTMLLIElement {
     audio.src = url
     li.append(audio)
   }
+  li.append(actions)
+  return li
+}
+
+function renderScan(s: ScanSample): HTMLLIElement {
+  const truth = scanTruth(s)
+  const good = truth === null ? undefined : readMatches(s.read, truth)
+  const li = el('li', `entry${good === undefined ? '' : good ? ' is-ok' : ' is-wrong'}`)
+  li.append(
+    el(
+      'div',
+      'entry-meta',
+      `${new Date(s.at).toLocaleString('ru')} · ${s.kind === 'barcode' ? 'штрихкод' : 'цифры'}`,
+    ),
+  )
+  const url = URL.createObjectURL(s.image)
+  audioUrls.push(url)
+  const img = el('img', 'scan-shot')
+  img.src = url
+  img.alt = ''
+  const main = el('div', 'entry-main')
+  main.append('прочитано ', el('b', undefined, s.read || '—'))
+  if (s.kind === 'barcode') main.append(' · штрихкод ', el('b', undefined, s.taken))
+  else {
+    main.append(' · взято ', el('b', undefined, s.taken))
+    if (s.verdict === 'wrong' && s.expected) main.append(' · надо ', el('b', undefined, s.expected))
+  }
+  li.append(img, main)
+
+  const actions = el('div', 'entry-actions')
+  // штрихкод проверен контрольной суммой, оценивать нечего
+  if (s.kind === 'ocr') {
+    const okBtn = el('button', 'ok', '✓')
+    okBtn.setAttribute('aria-label', 'Верно')
+    okBtn.onclick = async () => {
+      await updateScan(s.id, { verdict: 'ok', expected: undefined })
+      void renderJournal()
+    }
+    const wrongBtn = el('button', 'wrong', '✗')
+    wrongBtn.setAttribute('aria-label', 'Неверно')
+    wrongBtn.onclick = () => {
+      const form = el('form', 'fix')
+      const input = el('input')
+      input.inputMode = 'numeric'
+      input.placeholder = 'Как правильно'
+      input.value = s.expected ?? s.taken
+      const save = el('button', 'ok', 'Сохранить')
+      save.type = 'submit'
+      form.append(input, save)
+      form.onsubmit = async (ev) => {
+        ev.preventDefault()
+        await updateScan(s.id, { verdict: 'wrong', expected: input.value.replace(/\D/g, '') })
+        void renderJournal()
+      }
+      actions.replaceWith(form)
+      input.focus()
+    }
+    actions.append(okBtn, wrongBtn)
+  }
+  const delBtn = el('button', 'ghost', '🗑')
+  delBtn.setAttribute('aria-label', 'Удалить')
+  delBtn.onclick = async () => {
+    await deleteScan(s.id)
+    void renderJournal()
+  }
+  actions.append(delBtn)
   li.append(actions)
   return li
 }
