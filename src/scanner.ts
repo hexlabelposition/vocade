@@ -76,6 +76,8 @@ export interface ScannerUi {
 }
 
 let ocrWorker: Promise<Worker> | null = null
+// второй поток — для снимка: два прохода распознавания идут параллельно
+let photoWorker: Promise<Worker> | null = null
 
 // живое распознавание полосы: одна строка, цифры
 const LIVE_PARAMS = {
@@ -102,13 +104,12 @@ const PHOTO_SIDE = 2048
  */
 export async function recognizeNumbers(
   img: HTMLCanvasElement,
-  onPass?: (pass: number, total: number) => void,
   region: Box | null = null,
 ): Promise<FoundNumber[]> {
-  const w = await getOcr()
+  const [w, w2] = await Promise.all([getOcr(), getPhotoOcr()])
   await w.setParameters(PHOTO_PARAMS)
-  const read = async (src: HTMLCanvasElement) => {
-    const { data } = await w.recognize(src, {}, { blocks: true, text: false })
+  const read = async (worker: Worker, src: HTMLCanvasElement) => {
+    const { data } = await worker.recognize(src, {}, { blocks: true, text: false })
     const words: OcrWord[] = []
     for (const b of data.blocks ?? [])
       for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
@@ -117,10 +118,10 @@ export async function recognizeNumbers(
     return extractNumbers(words, region ? 1 : 2)
   }
   try {
-    onPass?.(1, 2)
-    const plain = await read(img)
-    onPass?.(2, 2)
-    const all = mergeReads(plain, await read(prepareForOcr(img)))
+    // проходы параллельно в двух потоках: результат тот же, а на тесте
+    // 1,16 с вместо 1,67 с на снимок
+    const [plain, blurred] = await Promise.all([read(w2, img), read(w, prepareForOcr(img))])
+    const all = mergeReads(plain, blurred)
     // Распознаём весь снимок, а оставляем только числа в рамке. Обрезать снимок до
     // распознавания хуже: на фото монитора 3 из 6 вместо 6 из 6 — похоже,
     // окружение помогает Tesseract'у выбрать порог яркости
@@ -230,20 +231,30 @@ export async function fileToPhotoCanvas(file: Blob) {
   }
 }
 
+async function newWorker(params: Partial<Record<string, string>>): Promise<Worker> {
+  const w = await createWorker('eng', 1 /* только LSTM */, {
+    workerPath: tesseractWorkerUrl,
+    corePath: tesseractCoreUrl,
+    langPath: `${import.meta.env.BASE_URL}ocr`,
+    cacheMethod: 'none', // офлайн обеспечивает service worker
+    gzip: true,
+  })
+  await w.setParameters(params)
+  return w
+}
+
+/** Поток живого распознавания полосы (его же снимок берёт на время второго прохода) */
 function getOcr(): Promise<Worker> {
-  ocrWorker ??= (async () => {
-    const w = await createWorker('eng', 1 /* только LSTM */, {
-      workerPath: tesseractWorkerUrl,
-      corePath: tesseractCoreUrl,
-      langPath: `${import.meta.env.BASE_URL}ocr`,
-      cacheMethod: 'none', // офлайн обеспечивает service worker
-      gzip: true,
-    })
-    await w.setParameters(LIVE_PARAMS)
-    return w
-  })()
+  ocrWorker ??= newWorker(LIVE_PARAMS)
   ocrWorker.catch(() => (ocrWorker = null))
   return ocrWorker
+}
+
+/** Второй поток, только для снимка. Создаём заранее, при открытии сканера */
+function getPhotoOcr(): Promise<Worker> {
+  photoWorker ??= newWorker(PHOTO_PARAMS)
+  photoWorker.catch(() => (photoWorker = null))
+  return photoWorker
 }
 
 /** Текст штрихкода Code128 на картинке или null. Code128 содержит контрольную сумму */
@@ -426,6 +437,8 @@ export async function startScanner(
   const ocrLoop = async () => {
     try {
       await getOcr()
+      // второй поток для снимка готовим заранее, когда первый уже загружен
+      void getPhotoOcr().catch((err) => console.warn('photo ocr', err))
     } catch (err) {
       console.error('tesseract', err)
       if (!stopped) ui.status.textContent = 'Распознавание цифр не загрузилось, ищу только штрихкод'

@@ -94,13 +94,7 @@ export async function openPhoto(shot: Shot, add: (codes: string[]) => void) {
 
   let found: FoundNumber[]
   try {
-    found = await recognizeNumbers(
-      canvas,
-      (pass, total) => {
-        if (my === session) status.textContent = `Распознаю числа… ${pass}/${total}`
-      },
-      region,
-    )
+    found = await recognizeNumbers(canvas, region)
   } catch (err) {
     console.error(err)
     if (my === session) status.textContent = 'Не удалось распознать'
