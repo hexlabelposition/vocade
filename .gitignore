@@ -3,3 +3,4 @@ dist
 public/models
 .model-cache
 *.local
+public/ocr

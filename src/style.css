@@ -166,8 +166,28 @@ button.ghost {
   font-style: italic;
 }
 
-.mic {
+.actions {
   margin-top: auto;
+  display: flex;
+  gap: 10px;
+}
+.scan-btn {
+  flex: none;
+  width: 72px;
+  border-radius: 18px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.scan-btn svg {
+  width: 30px;
+  height: 30px;
+}
+.mic {
+  flex: 1;
   font: inherit;
   font-size: 20px;
   font-weight: 600;
@@ -383,4 +403,98 @@ button.danger {
 .entry audio {
   width: 100%;
   height: 36px;
+}
+
+/* --- сканер --- */
+.scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: #000;
+  color: #fff;
+}
+.scanner video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* рамка: всё вокруг затемнено огромной тенью */
+.scan-frame {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: min(86vw, 480px);
+  height: min(48vw, 270px);
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff;
+  border-radius: 12px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.5);
+}
+.scan-digits {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 30%;
+  border-top: 2px dashed rgb(255 255 255 / 0.8);
+}
+.scan-label {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  font-size: 12px;
+  opacity: 0.8;
+  text-shadow: 0 0 3px #000;
+}
+.scan-top {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: 16px;
+  display: flex;
+  gap: 10px;
+}
+.scan-round {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.scan-round[aria-pressed='true'] {
+  background: #facc15;
+  color: #000;
+}
+.scan-bottom {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.scan-status {
+  margin: 0;
+  text-align: center;
+  text-shadow: 0 0 4px #000;
+}
+.scan-take {
+  font: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  padding: 14px 22px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
 }

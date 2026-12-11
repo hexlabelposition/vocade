@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import basicSsl from '@vitejs/plugin-basic-ssl'
@@ -24,6 +24,15 @@ function modelFile(): string {
   }
   return files[0]
 }
+
+// Языковые данные Tesseract (распознавание цифр в сканере) раздаём сами, а не с CDN,
+// чтобы сканер работал офлайн. Tesseract ищет файл по имени <langPath>/eng.traineddata.gz,
+// поэтому кладём его в public/ocr (в git не хранится), а не импортом с хэшем в имени.
+mkdirSync('public/ocr', { recursive: true })
+copyFileSync(
+  'node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz',
+  'public/ocr/eng.traineddata.gz',
+)
 
 export default defineConfig({
   // GitHub Pages project page: https://hexlabelposition.github.io/vocade/
@@ -53,8 +62,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // модель речи кладём в precache, чтобы после первого открытия всё работало без сети
-        globPatterns: ['**/*.{js,css,html,svg,png,gz}'],
+        // модель речи и сканер (wasm, данные OCR) кладём в precache: после первого открытия всё работает без сети
+        globPatterns: ['**/*.{js,css,html,svg,png,gz,wasm}'],
         maximumFileSizeToCacheInBytes: 100 * 1024 * 1024,
       },
     }),

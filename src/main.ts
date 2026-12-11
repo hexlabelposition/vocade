@@ -1,7 +1,7 @@
 import './style.css'
 import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
-import { createIcons, Delete, Hash, Keyboard, Trash2 } from 'lucide'
+import { createIcons, Delete, Flashlight, Hash, Keyboard, ScanBarcode, Trash2, X } from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
 import { addEntry, encodeWav, type WordInfo } from './journal'
@@ -239,6 +239,73 @@ micBtn.addEventListener('click', async () => {
   }
 })
 
+// --- сканер с камеры ---
+const scannerEl = $<HTMLDivElement>('scanner')
+let scanner: { stop(): void } | null = null
+
+function closeScanner(fromHistory = false) {
+  if (scannerEl.hidden) return
+  scanner?.stop()
+  scanner = null
+  scannerEl.hidden = true
+  // убираем запись, добавленную при открытии (если закрыли не кнопкой «назад»)
+  if (!fromHistory && history.state?.scanner) history.back()
+}
+
+// «назад» на Android закрывает сканер, а не приложение
+window.addEventListener('popstate', () => closeScanner(true))
+$('scanClose').addEventListener('click', () => closeScanner())
+
+$('scan').addEventListener('click', async () => {
+  input.blur()
+  if (listener) {
+    listener.stop()
+    resetMic()
+  }
+  hideReview()
+  statusEl.textContent = ''
+  const status = $<HTMLParagraphElement>('scanStatus')
+  status.textContent = 'Включаю камеру…'
+  scannerEl.hidden = false
+  history.pushState({ scanner: true }, '')
+  try {
+    // сканер (ZXing + Tesseract) — отдельный чанк, грузится только сейчас
+    const { startScanner } = await import('./scanner')
+    if (scannerEl.hidden) return // закрыли, пока грузился модуль
+    const s = await startScanner(
+      {
+        root: scannerEl,
+        video: $<HTMLVideoElement>('scanVideo'),
+        frame: $('scanFrame'),
+        digitsZone: $('scanDigits'),
+        status,
+        take: $<HTMLButtonElement>('scanTake'),
+        torch: $<HTMLButtonElement>('scanTorch'),
+        zoom: $<HTMLButtonElement>('scanZoom'),
+      },
+      ({ text, source }) => {
+        closeScanner()
+        // отсканированный код — целый код, поэтому заменяет поле, а не дописывается
+        input.value = text
+        void render()
+        onManualEdit()
+        navigator.vibrate?.([30, 50, 30])
+        partialEl.textContent =
+          source === 'barcode' ? 'Считано со штрихкода' : 'Распознано по цифрам — проверь'
+      },
+    )
+    if (scannerEl.hidden) s.stop()
+    else scanner = s
+  } catch (err) {
+    console.error(err)
+    closeScanner()
+    statusEl.textContent =
+      err instanceof DOMException && err.name === 'NotAllowedError'
+        ? 'Нет доступа к камере. Разреши её в настройках браузера.'
+        : 'Не удалось включить камеру.'
+  }
+})
+
 // --- высота видимой области ---
 // visualViewport уменьшается при открытой клавиатуре во всех браузерах (в отличие
 // от vh/svh/dvh), так что кнопка микрофона остаётся над клавиатурой, если есть место.
@@ -254,7 +321,7 @@ if (vv) {
 }
 
 // --- старт ---
-createIcons({ icons: { Delete, Hash, Keyboard, Trash2 } })
+createIcons({ icons: { Delete, Flashlight, Hash, Keyboard, ScanBarcode, Trash2, X } })
 setFormat(format)
 // кнопка доступна сразу, а спиннер в ней показывает, что модель ещё грузится
 loadModel()

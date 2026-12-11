@@ -1,0 +1,258 @@
+// Сканер с камеры: одновременно пытаемся прочитать штрихкод Code128 (ZXing) и
+// распознать строку цифр под ним (Tesseract). Всё работает в браузере офлайн:
+// wasm и языковые данные раздаёт сам сайт и кэширует service worker.
+// Модуль грузится отдельным чанком только при открытии сканера.
+
+import { prepareZXingModule, readBarcodes, type ReaderOptions } from 'zxing-wasm/reader'
+import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
+import { createWorker, PSM, type Worker } from 'tesseract.js'
+import tesseractWorkerUrl from 'tesseract.js/dist/worker.min.js?url'
+import tesseractCoreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
+
+prepareZXingModule({
+  overrides: {
+    locateFile: (path: string, prefix: string) =>
+      path.endsWith('.wasm') ? zxingWasmUrl : prefix + path,
+  },
+})
+
+const READER: ReaderOptions = {
+  formats: ['Code128'],
+  tryHarder: true,
+  tryRotate: true, // этикетку не всегда держат ровно
+  tryInvert: false,
+  tryDownscale: true,
+  maxNumberOfSymbols: 1,
+}
+
+// цифры принимаем, когда одна и та же строка распознана столько раз
+const OCR_AGREE = 3
+// столько последних распознаваний помним для голосования
+const OCR_WINDOW = 6
+const OCR_MIN_LEN = 4
+const OCR_MAX_LEN = 24
+
+export type ScanSource = 'barcode' | 'ocr'
+
+export interface ScanResult {
+  text: string
+  source: ScanSource
+}
+
+export interface ScannerUi {
+  root: HTMLElement
+  video: HTMLVideoElement
+  /** рамка под штрихкод: ZXing ищет код в ней */
+  frame: HTMLElement
+  /** полоса под цифры внутри рамки: её распознаёт Tesseract */
+  digitsZone: HTMLElement
+  status: HTMLElement
+  /** кнопка «Взять» для цифр, если не хочется ждать согласия кадров */
+  take: HTMLButtonElement
+  torch: HTMLButtonElement
+  zoom: HTMLButtonElement
+}
+
+let ocrWorker: Promise<Worker> | null = null
+
+function getOcr(): Promise<Worker> {
+  ocrWorker ??= (async () => {
+    const w = await createWorker('eng', 1 /* только LSTM */, {
+      workerPath: tesseractWorkerUrl,
+      corePath: tesseractCoreUrl,
+      langPath: `${import.meta.env.BASE_URL}ocr`,
+      cacheMethod: 'none', // офлайн обеспечивает service worker
+      gzip: true,
+    })
+    await w.setParameters({
+      tessedit_char_whitelist: '0123456789',
+      tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    })
+    return w
+  })()
+  ocrWorker.catch(() => (ocrWorker = null))
+  return ocrWorker
+}
+
+/** Текст штрихкода Code128 на картинке или null. Code128 содержит контрольную сумму */
+export async function decodeBarcode(img: ImageData): Promise<string | null> {
+  const [hit] = await readBarcodes(img, READER)
+  return hit?.isValid && hit.text ? hit.text : null
+}
+
+/**
+ * Цифры в строке на картинке или null. Уверенность Tesseract не используем: на
+ * слегка размытом кадре он читает цифры верно, но оценивает себя в 0–2 из 100.
+ * Надёжность даёт голосование по нескольким кадрам (см. OCR_AGREE).
+ */
+export async function recognizeDigits(img: HTMLCanvasElement): Promise<string | null> {
+  const { data } = await (await getOcr()).recognize(img)
+  const digits = data.text.replace(/\D/g, '')
+  if (digits.length < OCR_MIN_LEN || digits.length > OCR_MAX_LEN) return null
+  // полосы штрихкода, попавшие в полосу цифр, читаются как «1111…»
+  if (/^(\d)\1+$/.test(digits)) return null
+  return digits
+}
+
+/** Прямоугольник элемента в пикселях видеокадра (видео показано с object-fit: cover) */
+function cropRect(video: HTMLVideoElement, el: HTMLElement) {
+  const v = video.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  const scale = Math.max(v.width / video.videoWidth, v.height / video.videoHeight)
+  const offX = (video.videoWidth * scale - v.width) / 2
+  const offY = (video.videoHeight * scale - v.height) / 2
+  const x = Math.max(0, (r.left - v.left + offX) / scale)
+  const y = Math.max(0, (r.top - v.top + offY) / scale)
+  return {
+    x,
+    y,
+    w: Math.min(video.videoWidth - x, r.width / scale),
+    h: Math.min(video.videoHeight - y, r.height / scale),
+  }
+}
+
+function grab(video: HTMLVideoElement, el: HTMLElement, canvas: HTMLCanvasElement, minHeight = 0) {
+  const { x, y, w, h } = cropRect(video, el)
+  // Tesseract лучше читает символы высотой от ~30 px: мелкое увеличиваем
+  const k = minHeight && h < minHeight ? minHeight / h : 1
+  canvas.width = Math.round(w * k)
+  canvas.height = Math.round(h * k)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(video, x, y, w, h, 0, 0, canvas.width, canvas.height)
+  return ctx.getImageData(0, 0, canvas.width, canvas.height)
+}
+
+/**
+ * Включает камеру и сканирует, пока не найдёт код, не нажмут «Взять» или
+ * не вызовут stop(). Промис отклоняется, если камера недоступна.
+ */
+export async function startScanner(
+  ui: ScannerUi,
+  onResult: (r: ScanResult) => void,
+): Promise<{ stop(): void }> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: { ideal: 'environment' },
+      // побольше разрешение: штрихкоды бывают мелкие
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+    },
+  })
+  const track = stream.getVideoTracks()[0]
+  ui.video.srcObject = stream
+  await ui.video.play()
+
+  let stopped = false
+  const barcodeCanvas = document.createElement('canvas')
+  const ocrCanvas = document.createElement('canvas')
+  const ocrReads: string[] = []
+  let candidate = ''
+
+  setupCameraControls(track, ui)
+  ui.take.hidden = true
+  ui.status.textContent = 'Наведи рамку на штрихкод, цифры — в нижнюю полосу'
+
+  const finish = (r: ScanResult) => {
+    if (stopped) return
+    stop()
+    onResult(r)
+  }
+  ui.take.onclick = () => candidate && finish({ text: candidate, source: 'ocr' })
+
+  // штрихкод: кадр за кадром, как можно чаще
+  const barcodeLoop = async () => {
+    while (!stopped) {
+      if (ui.video.readyState >= 2) {
+        try {
+          const text = await decodeBarcode(grab(ui.video, ui.frame, barcodeCanvas))
+          if (text) return finish({ text, source: 'barcode' })
+        } catch (err) {
+          console.error('zxing', err)
+        }
+      }
+      await new Promise((r) => setTimeout(r, 30))
+    }
+  }
+
+  // цифры: Tesseract медленнее, распознаём по кадру за раз и голосуем
+  const ocrLoop = async () => {
+    try {
+      await getOcr()
+    } catch (err) {
+      console.error('tesseract', err)
+      if (!stopped) ui.status.textContent = 'Распознавание цифр не загрузилось, ищу только штрихкод'
+      return
+    }
+    while (!stopped) {
+      if (ui.video.readyState >= 2) {
+        try {
+          grab(ui.video, ui.digitsZone, ocrCanvas, 64)
+          const digits = await recognizeDigits(ocrCanvas)
+          if (stopped) return
+          if (digits) {
+            ocrReads.push(digits)
+            if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
+            const votes = ocrReads.filter((d) => d === digits).length
+            candidate = digits
+            ui.take.hidden = false
+            ui.take.textContent = `Взять ${digits}`
+            ui.status.textContent = `Цифры: ${digits} (${votes}/${OCR_AGREE})`
+            if (votes >= OCR_AGREE) return finish({ text: digits, source: 'ocr' })
+          }
+        } catch (err) {
+          console.error('tesseract', err)
+        }
+      }
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
+  void barcodeLoop()
+  void ocrLoop()
+
+  function stop() {
+    if (stopped) return
+    stopped = true
+    stream.getTracks().forEach((t) => t.stop())
+    ui.video.srcObject = null
+  }
+
+  return { stop }
+}
+
+/** Фонарик и зум, если камера их поддерживает (обычно Chrome на Android) */
+function setupCameraControls(track: MediaStreamTrack, ui: ScannerUi) {
+  type Caps = MediaTrackCapabilities & {
+    torch?: boolean
+    zoom?: { min: number; max: number }
+  }
+  const caps: Caps = track.getCapabilities?.() ?? {}
+  const apply = (c: Record<string, unknown>) =>
+    track.applyConstraints({ advanced: [c as MediaTrackConstraintSet] }).catch(() => {})
+
+  // непрерывная автофокусировка помогает с мелкими кодами вблизи
+  void apply({ focusMode: 'continuous' })
+
+  ui.torch.hidden = !caps.torch
+  let torch = false
+  ui.torch.setAttribute('aria-pressed', 'false')
+  ui.torch.onclick = () => {
+    torch = !torch
+    ui.torch.setAttribute('aria-pressed', String(torch))
+    void apply({ torch })
+  }
+
+  const zoom = caps.zoom
+  ui.zoom.hidden = !zoom || zoom.max < 1.5
+  if (!zoom) return
+  const steps = [1, 2, 3].filter((z) => z >= zoom.min && z <= zoom.max)
+  let i = 0
+  ui.zoom.textContent = '1×'
+  ui.zoom.onclick = () => {
+    i = (i + 1) % steps.length
+    ui.zoom.textContent = `${steps[i]}×`
+    void apply({ zoom: steps[i] })
+  }
+}
