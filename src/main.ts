@@ -9,12 +9,14 @@ import {
   Delete,
   Flashlight,
   Hash,
+  Image,
   Keyboard,
   ListPlus,
   Play,
   ScanBarcode,
   Trash2,
   X,
+  ZoomIn,
 } from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
@@ -280,7 +282,7 @@ micBtn.addEventListener('click', async () => {
 // --- сканер с камеры ---
 const scannerEl = $<HTMLDivElement>('scanner')
 const scanStatus = $<HTMLParagraphElement>('scanStatus')
-let scanner: { stop(): void } | null = null
+let scanner: { stop(): void; capture(): Promise<HTMLCanvasElement> } | null = null
 
 // серия: камера не закрывается, каждый код сразу уходит в список
 const batchBtn = $<HTMLButtonElement>('scanBatch')
@@ -316,6 +318,51 @@ function closeScanner(fromHistory = false) {
 // «назад» на Android закрывает сканер, а не приложение
 window.addEventListener('popstate', () => closeScanner(true))
 $('scanClose').addEventListener('click', () => closeScanner())
+
+// --- снимок: выбрать числа на фото ---
+// Экран снимка сменяет сканер и занимает его запись в истории, чтобы «назад»
+// закрывал снимок, а не приложение.
+async function showPhoto(getCanvas: () => Promise<HTMLCanvasElement>) {
+  scanStatus.textContent = 'Снимаю…'
+  try {
+    const [canvas, photo] = await Promise.all([getCanvas(), import('./photo')])
+    closeScanner(true)
+    history.replaceState({ photo: true }, '')
+    void photo.openPhoto(canvas, (codes) => {
+      for (const code of codes) list.addCode(code, 'ocr')
+      closePhoto()
+      navigator.vibrate?.(40)
+      partialEl.textContent = `Добавлено в список: ${codes.length}`
+    })
+  } catch (err) {
+    console.error(err)
+    scanStatus.textContent = 'Не получилось сделать снимок'
+  }
+}
+
+async function closePhoto(fromHistory = false) {
+  // без открытого снимка модуль не грузим: popstate бывает и от показа списка
+  if ($('photo').hidden) return
+  const photo = await import('./photo')
+  if (!photo.isPhotoOpen()) return
+  photo.closePhoto()
+  if (!fromHistory && history.state?.photo) history.back()
+}
+window.addEventListener('popstate', () => void closePhoto(true))
+$('photoClose').addEventListener('click', () => void closePhoto())
+
+$('shutter').addEventListener('click', () => {
+  const s = scanner
+  if (s) void showPhoto(() => s.capture())
+})
+const photoFile = $<HTMLInputElement>('photoFile')
+$('photoGallery').addEventListener('click', () => photoFile.click())
+photoFile.addEventListener('change', () => {
+  const file = photoFile.files?.[0]
+  photoFile.value = '' // чтобы тот же файл можно было выбрать снова
+  if (!file) return
+  void showPhoto(async () => (await import('./scanner')).fileToPhotoCanvas(file))
+})
 
 $('scan').addEventListener('click', async () => {
   input.blur()
@@ -405,12 +452,14 @@ createIcons({
     Delete,
     Flashlight,
     Hash,
+    Image,
     Keyboard,
     ListPlus,
     Play,
     ScanBarcode,
     Trash2,
     X,
+    ZoomIn,
   },
 })
 setFormat(format)

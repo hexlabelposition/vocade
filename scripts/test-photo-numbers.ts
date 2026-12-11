@@ -1,0 +1,65 @@
+import { extractNumbers, groupRows, type OcrWord } from '../src/photo-numbers.ts'
+
+let fail = 0
+let total = 0
+function check(name: string, got: unknown, exp: unknown) {
+  total++
+  if (JSON.stringify(got) !== JSON.stringify(exp)) {
+    fail++
+    console.log(`FAIL ${name}: ${JSON.stringify(got)}, ждали ${JSON.stringify(exp)}`)
+  }
+}
+
+// слово с посимвольными рамками: символ шириной 10, слово начинается с x
+function word(text: string, x: number, y: number): OcrWord {
+  const symbols = [...text].map((t, i) => ({
+    text: t,
+    bbox: { x0: x + i * 10, x1: x + i * 10 + 10, y0: y, y1: y + 20 },
+  }))
+  return { text, bbox: { x0: x, x1: x + text.length * 10, y0: y, y1: y + 20 }, symbols }
+}
+const texts = (words: OcrWord[]) => extractNumbers(words).map((n) => n.text)
+
+check('простое число', texts([word('4607123456', 0, 0)]), ['4607123456'])
+check('тире делит', texts([word('123-4567', 0, 0)]), ['123', '4567'])
+check('слэш внутри', texts([word('805/12', 0, 0)]), ['805/12'])
+check('слэш по краям', texts([word('/805/', 0, 0)]), ['805'])
+check('короткие отброшены', texts([word('1.', 0, 0), word('12', 30, 0)]), [])
+check('буквы делят', texts([word('Заказ№48213', 0, 0)]), ['48213'])
+check('похожие буквы в числе', texts([word('46O7l23', 0, 0)]), ['4607123'])
+check('в обычном слове не трогаем', texts([word('Order', 0, 0)]), [])
+check('рамка числа по символам', extractNumbers([word('ab-1234', 100, 0)]), [
+  { text: '1234', x0: 130, y0: 0, x1: 170, y1: 20 },
+])
+check(
+  'слово без символов делится поровну',
+  extractNumbers([{ text: '12-345', bbox: { x0: 0, x1: 60, y0: 0, y1: 20 } }]),
+  [{ text: '345', x0: 30, y0: 0, x1: 60, y1: 20 }],
+)
+
+// список: слева номер позиции (отбрасывается) и ненужный код, справа нужный
+const page = [
+  word('1.', 0, 0),
+  word('111222', 40, 2),
+  word('9000001', 300, 0),
+  word('2.', 0, 40),
+  word('333444', 40, 41),
+  word('9000002', 300, 39),
+  word('3.', 0, 80),
+  word('555666', 40, 80),
+  word('9000003', 300, 82),
+]
+const rows = groupRows(extractNumbers(page)).map((r) => r.map((n) => n.text))
+check('строки', rows, [
+  ['111222', '9000001'],
+  ['333444', '9000002'],
+  ['555666', '9000003'],
+])
+check(
+  'все справа',
+  rows.map((r) => r.at(-1)),
+  ['9000001', '9000002', '9000003'],
+)
+
+console.log(fail ? `${fail} провалено` : `все ${total} ок`)
+process.exit(fail ? 1 : 0)

@@ -708,3 +708,133 @@ button.ghost.list-show {
 .scan-take.done {
   background: #16a34a;
 }
+
+/* --- снимок в сканере --- */
+.shutter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(320px, 100%);
+}
+.shutter-spacer {
+  width: 48px;
+}
+.shutter {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: rgb(255 255 255 / 0.25);
+  cursor: pointer;
+}
+.shutter:active {
+  background: #fff;
+}
+
+/* --- выбор чисел на снимке --- */
+.photo {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  background: #000;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.photo[hidden] {
+  display: none;
+}
+.photo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) 12px 8px;
+}
+.photo-head span {
+  flex: 1;
+}
+.photo-view {
+  flex: 1;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+}
+.photo-stage {
+  position: relative;
+  width: 100%;
+}
+/* «увеличить»: снимок вдвое шире экрана, листается пальцем */
+.photo.zoomed .photo-view {
+  place-items: start;
+}
+.photo.zoomed .photo-stage {
+  width: 200%;
+}
+.photo-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.num-box {
+  position: absolute;
+  padding: 0;
+  border: 2px solid #facc15;
+  border-radius: 4px;
+  background: rgb(250 204 21 / 0.15);
+  cursor: pointer;
+}
+/* попасть пальцем в мелкую рамку проще */
+.num-box::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.num-box.sel {
+  border-color: #22c55e;
+  background: rgb(34 197 94 / 0.3);
+}
+/* у выбранного — распознанный текст над рамкой, чтобы сверить */
+.num-label {
+  display: none;
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  margin-bottom: 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #22c55e;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.num-box.sel .num-label {
+  display: block;
+}
+.photo-bar {
+  padding: 10px 12px max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgb(0 0 0 / 0.85);
+}
+.photo-quick {
+  display: flex;
+  gap: 8px;
+}
+.photo-quick button {
+  flex: 1;
+}
+.photo-picked {
+  margin: 0;
+  min-height: 1.2em;
+  font-size: 14px;
+  color: #d1d5db;
+  overflow-wrap: anywhere;
+  max-height: 3.6em;
+  overflow-y: auto;
+}
+.photo-bar .scan-take:disabled {
+  opacity: 0.4;
+}

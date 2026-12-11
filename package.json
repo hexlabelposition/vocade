@@ -14,7 +14,7 @@
     "preview": "vite preview --host",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --experimental-strip-types scripts/test-numbers.ts"
+    "test": "node --experimental-strip-types scripts/test-numbers.ts && node --experimental-strip-types scripts/test-photo-numbers.ts"
   },
   "dependencies": {
     "jsbarcode": "^3.12.3",

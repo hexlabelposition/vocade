@@ -136,7 +136,43 @@
         <p class="scan-status" id="scanStatus"></p>
         <button id="scanTake" class="scan-take" hidden></button>
         <button id="scanDone" class="scan-take done" hidden>Готово</button>
+        <!-- снимок: распознать все числа в кадре и выбрать нужные -->
+        <div class="shutter-row">
+          <button id="photoGallery" class="scan-round" aria-label="Фото из галереи">
+            <i data-lucide="image"></i>
+          </button>
+          <button
+            id="shutter"
+            class="shutter"
+            aria-label="Сфотографировать и выбрать числа"
+          ></button>
+          <span class="shutter-spacer"></span>
+        </div>
+        <input id="photoFile" type="file" accept="image/*" hidden />
       </div>
+    </div>
+
+    <!-- снимок: рамки вокруг найденных чисел, тап выбирает -->
+    <div class="photo" id="photo" hidden>
+      <header class="photo-head">
+        <span id="photoStatus"></span>
+        <button id="photoZoom" class="scan-round" aria-label="Увеличить" aria-pressed="false">
+          <i data-lucide="zoom-in"></i>
+        </button>
+        <button id="photoClose" class="scan-round" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </header>
+      <div class="photo-view"><div class="photo-stage" id="photoStage"></div></div>
+      <footer class="photo-bar">
+        <div class="photo-quick">
+          <button id="photoLeft" class="ghost small">Все слева</button>
+          <button id="photoRight" class="ghost small">Все справа</button>
+          <button id="photoNone" class="ghost small">Снять выбор</button>
+        </div>
+        <p class="photo-picked" id="photoPicked"></p>
+        <button id="photoAdd" class="scan-take" disabled>В список</button>
+      </footer>
     </div>
 
     <!-- показ списка по очереди: крупный код на белом, листать кнопками, тапом или свайпом -->

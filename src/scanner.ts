@@ -8,6 +8,7 @@ import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 import { createWorker, PSM, type Worker } from 'tesseract.js'
 import tesseractWorkerUrl from 'tesseract.js/dist/worker.min.js?url'
 import tesseractCoreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
+import { extractNumbers, type FoundNumber, type OcrWord } from './photo-numbers'
 
 prepareZXingModule({
   overrides: {
@@ -57,6 +58,57 @@ export interface ScannerUi {
 
 let ocrWorker: Promise<Worker> | null = null
 
+// живое распознавание полосы: одна строка, только цифры
+const LIVE_PARAMS = {
+  tessedit_char_whitelist: '0123456789',
+  tessedit_pageseg_mode: PSM.SINGLE_LINE,
+}
+// снимок целиком: текст где угодно, все символы. Если оставить «только цифры»,
+// Tesseract превращает буквы обычного текста в мусорные числа
+const PHOTO_PARAMS = {
+  tessedit_char_whitelist: '',
+  tessedit_pageseg_mode: PSM.SPARSE_TEXT,
+}
+// больше на телефоне распознаётся слишком долго, меньше — мелкий текст теряется
+const PHOTO_MAX_SIDE = 2400
+
+/** Все числа на снимке с их рамками (в пикселях снимка) */
+export async function recognizeNumbers(img: HTMLCanvasElement): Promise<FoundNumber[]> {
+  const w = await getOcr()
+  await w.setParameters(PHOTO_PARAMS)
+  try {
+    const { data } = await w.recognize(img, {}, { blocks: true, text: false })
+    const words: OcrWord[] = []
+    for (const b of data.blocks ?? [])
+      for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
+    return extractNumbers(words)
+  } finally {
+    await w.setParameters(LIVE_PARAMS)
+  }
+}
+
+/** Картинка (кадр, фото, файл) на canvas, уменьшенная до PHOTO_MAX_SIDE */
+export function toPhotoCanvas(src: CanvasImageSource, width: number, height: number) {
+  const k = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height))
+  const c = document.createElement('canvas')
+  c.width = Math.round(width * k)
+  c.height = Math.round(height * k)
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, 0, 0, c.width, c.height)
+  return c
+}
+
+/** Фото из галереи */
+export async function fileToPhotoCanvas(file: Blob) {
+  const bmp = await createImageBitmap(file) // поворот по EXIF браузер учитывает сам
+  try {
+    return toPhotoCanvas(bmp, bmp.width, bmp.height)
+  } finally {
+    bmp.close()
+  }
+}
+
 function getOcr(): Promise<Worker> {
   ocrWorker ??= (async () => {
     const w = await createWorker('eng', 1 /* только LSTM */, {
@@ -66,10 +118,7 @@ function getOcr(): Promise<Worker> {
       cacheMethod: 'none', // офлайн обеспечивает service worker
       gzip: true,
     })
-    await w.setParameters({
-      tessedit_char_whitelist: '0123456789',
-      tessedit_pageseg_mode: PSM.SINGLE_LINE,
-    })
+    await w.setParameters(LIVE_PARAMS)
     return w
   })()
   ocrWorker.catch(() => (ocrWorker = null))
@@ -138,7 +187,7 @@ export async function startScanner(
   ui: ScannerUi,
   onResult: (r: ScanResult) => void,
   batch: () => boolean = () => false,
-): Promise<{ stop(): void }> {
+): Promise<{ stop(): void; capture(): Promise<HTMLCanvasElement> }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
@@ -253,7 +302,24 @@ export async function startScanner(
     ui.video.srcObject = null
   }
 
-  return { stop }
+  /**
+   * Снимок для распознавания всего кадра. Где есть ImageCapture (Chrome на Android),
+   * берём полноразмерное фото с камеры: оно намного чётче кадра видео.
+   */
+  async function capture(): Promise<HTMLCanvasElement> {
+    type ImageCaptureCtor = new (t: MediaStreamTrack) => { takePhoto(): Promise<Blob> }
+    const IC = (window as unknown as { ImageCapture?: ImageCaptureCtor }).ImageCapture
+    if (IC && track.readyState === 'live') {
+      try {
+        return await fileToPhotoCanvas(await new IC(track).takePhoto())
+      } catch (err) {
+        console.warn('takePhoto', err)
+      }
+    }
+    return toPhotoCanvas(ui.video, ui.video.videoWidth, ui.video.videoHeight)
+  }
+
+  return { stop, capture }
 }
 
 /** Фонарик и зум, если камера их поддерживает (обычно Chrome на Android) */
