@@ -15,7 +15,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --experimental-strip-types scripts/test-numbers.ts && node --experimental-strip-types scripts/test-photo-numbers.ts",
-    "bench": "node --experimental-strip-types scripts/bench.ts"
+    "bench": "node --experimental-strip-types scripts/bench.ts",
+    "e2e": "node --experimental-strip-types scripts/e2e.ts"
   },
   "dependencies": {
     "jsbarcode": "^3.12.3",
