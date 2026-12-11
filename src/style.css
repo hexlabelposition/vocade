@@ -484,6 +484,10 @@ button.danger {
   place-items: center;
   cursor: pointer;
 }
+#scanLock[aria-pressed='true'] .lock-off,
+#scanLock[aria-pressed='false'] .lock-on {
+  display: none;
+}
 .scan-round[aria-pressed='true'] {
   background: #facc15;
   color: #000;

@@ -362,11 +362,15 @@ function grab(video: HTMLVideoElement, el: HTMLElement, canvas: HTMLCanvasElemen
  * новый код. Тот же код подряд повторно не отдаём, пока не попадётся другой.
  * Цифры в серии сами не принимаются, только кнопкой «Взять»: иначе неточное
  * распознавание той же этикетки добавило бы лишний код.
+ *
+ * Замок (locked() === true): цифры тоже берутся только кнопкой, камера не
+ * торопит. Штрихкод по-прежнему берётся сразу: у Code128 есть контрольная сумма.
  */
 export async function startScanner(
   ui: ScannerUi,
   onResult: (r: ScanResult) => void,
   batch: () => boolean = () => false,
+  locked: () => boolean = () => false,
 ): Promise<{ stop(): void; capture(): Promise<Shot> }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
@@ -523,7 +527,9 @@ export async function startScanner(
             showPick(leader, groupsOf.get(leader) ?? [leader], centerOf.get(leader) ?? null)
             const oneCode = groups.length === 1
             const need = oneCode ? OCR_AGREE : OCR_AGREE_MULTI
-            if (!batch()) {
+            if (!batch() && locked()) {
+              ui.status.textContent = `Замок: цифры ${digits} — нажми кнопку, когда всё верно`
+            } else if (!batch()) {
               ui.status.textContent = oneCode
                 ? `Цифры: ${digits} (${votes}/${need})`
                 : center

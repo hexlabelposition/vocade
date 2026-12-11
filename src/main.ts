@@ -12,6 +12,8 @@ import {
   Image,
   Keyboard,
   ListPlus,
+  Lock,
+  LockOpen,
   Play,
   ScanBarcode,
   Trash2,
@@ -307,6 +309,17 @@ batchBtn.addEventListener('click', () => {
 })
 scanDone.addEventListener('click', () => closeScanner())
 
+// замок: цифры из полосы сами не подставляются — наводишь сколько нужно и жмёшь кнопку
+const lockBtn = $<HTMLButtonElement>('scanLock')
+let locked = storage.get('scanLock') === '1'
+const syncLock = () => lockBtn.setAttribute('aria-pressed', String(locked))
+syncLock()
+lockBtn.addEventListener('click', () => {
+  locked = !locked
+  storage.set('scanLock', locked ? '1' : '0')
+  syncLock()
+})
+
 function closeScanner(fromHistory = false) {
   if (scannerEl.hidden) return
   scanner?.stop()
@@ -422,6 +435,7 @@ $('scan').addEventListener('click', async () => {
           source === 'barcode' ? 'Считано со штрихкода' : 'Распознано по цифрам — проверь'
       },
       () => batch,
+      () => locked,
     )
     if (scannerEl.hidden) s.stop()
     else {
@@ -464,6 +478,8 @@ createIcons({
     Image,
     Keyboard,
     ListPlus,
+    Lock,
+    LockOpen,
     Play,
     ScanBarcode,
     Trash2,
