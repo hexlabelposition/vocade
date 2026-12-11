@@ -1,5 +1,6 @@
 import {
   digitGroups,
+  dropLoneDigits,
   extractNumbers,
   groupRows,
   looksLikeOneCode,
@@ -111,6 +112,17 @@ check(
   'непересекающиеся складываются',
   mergeReads([n('29', 0, 20)], [n('77', 40, 60)]).map((x) => x.text),
   ['29', '77'],
+)
+
+// одиночные цифры: в строке с числами остаются, в своей строке — нет
+const row = (y: number, ...texts: string[]) =>
+  texts.map((text, i) => ({ text, x0: i * 50, x1: i * 50 + 20, y0: y, y1: y + 20 }))
+check(
+  'одиночная в строке с числами остаётся, одиночки отдельно — нет',
+  dropLoneDigits([...row(0, '5', '63', '84'), ...row(100, '3'), ...row(200, '0', '6')]).map(
+    (x) => x.text,
+  ),
+  ['5', '63', '84'],
 )
 
 console.log(fail ? `${fail} провалено` : `все ${total} ок`)

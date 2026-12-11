@@ -3,7 +3,7 @@
 // в каждой строке. Выбранное уходит в список.
 // Грузится вместе со сканером (отдельный чанк).
 
-import { recognizeNumbers } from './scanner'
+import { recognizeNumbers, type Shot } from './scanner'
 import { groupRows, type FoundNumber } from './photo-numbers'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -41,7 +41,12 @@ function toggle(n: FoundNumber) {
 
 function pickSide(side: 'left' | 'right') {
   selected.clear()
-  for (const r of rows) selected.add(side === 'left' ? r[0] : r[r.length - 1])
+  for (const r of rows) {
+    // одиночные цифры (номера пунктов «1.», маркеры) пропускаем, если есть числа длиннее
+    const long = r.filter((n) => n.text.replace(/\D/g, '').length > 1)
+    const pool = long.length ? long : r
+    selected.add(side === 'left' ? pool[0] : pool[pool.length - 1])
+  }
   sync()
 }
 
@@ -60,8 +65,19 @@ export function closePhoto() {
   rows = []
 }
 
-/** Показывает снимок и распознаёт на нём числа */
-export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]) => void) {
+/**
+ * Показывает снимок и распознаёт на нём числа. Если есть рамка, показываем только
+ * её область (крупнее, в рамки чисел проще попасть) и берём только числа в ней
+ */
+export async function openPhoto(shot: Shot, add: (codes: string[]) => void) {
+  const { canvas, region } = shot
+  const view = region ?? { x0: 0, y0: 0, x1: canvas.width, y1: canvas.height }
+  const shown = document.createElement('canvas')
+  shown.width = Math.round(view.x1 - view.x0)
+  shown.height = Math.round(view.y1 - view.y0)
+  shown
+    .getContext('2d')!
+    .drawImage(canvas, view.x0, view.y0, shown.width, shown.height, 0, 0, shown.width, shown.height)
   const my = ++session
   onAdd = add
   rows = []
@@ -70,17 +86,21 @@ export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]
   root.hidden = false
   root.classList.remove('zoomed')
   zoomBtn.setAttribute('aria-pressed', 'false')
-  canvas.className = 'photo-img'
-  stage.replaceChildren(canvas)
+  shown.className = 'photo-img'
+  stage.replaceChildren(shown)
   quick.forEach((b) => (b.disabled = true))
   status.textContent = 'Распознаю числа…'
   sync()
 
   let found: FoundNumber[]
   try {
-    found = await recognizeNumbers(canvas, (pass, total) => {
-      if (my === session) status.textContent = `Распознаю числа… ${pass}/${total}`
-    })
+    found = await recognizeNumbers(
+      canvas,
+      (pass, total) => {
+        if (my === session) status.textContent = `Распознаю числа… ${pass}/${total}`
+      },
+      region,
+    )
   } catch (err) {
     console.error(err)
     if (my === session) status.textContent = 'Не удалось распознать'
@@ -97,18 +117,21 @@ export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]
   // рамки в процентах от размера снимка: не зависят от масштаба показа.
   // Рамка с запасом вокруг цифр, чтобы её линия не закрывала сами цифры
   const pct = (v: number, total: number) => `${(v / total) * 100}%`
+  const W = shown.width
+  const H = shown.height
   for (const n of found) {
     const pad = Math.max(3, (n.y1 - n.y0) * 0.3)
-    const x0 = Math.max(0, n.x0 - pad)
-    const y0 = Math.max(0, n.y0 - pad)
-    const x1 = Math.min(canvas.width, n.x1 + pad)
-    const y1 = Math.min(canvas.height, n.y1 + pad)
+    // координаты на показанной области
+    const x0 = Math.max(0, n.x0 - view.x0 - pad)
+    const y0 = Math.max(0, n.y0 - view.y0 - pad)
+    const x1 = Math.min(W, n.x1 - view.x0 + pad)
+    const y1 = Math.min(H, n.y1 - view.y0 + pad)
     const el = document.createElement('button')
     el.className = 'num-box'
-    el.style.left = pct(x0, canvas.width)
-    el.style.top = pct(y0, canvas.height)
-    el.style.width = pct(x1 - x0, canvas.width)
-    el.style.height = pct(y1 - y0, canvas.height)
+    el.style.left = pct(x0, W)
+    el.style.top = pct(y0, H)
+    el.style.width = pct(x1 - x0, W)
+    el.style.height = pct(y1 - y0, H)
     el.setAttribute('aria-label', n.text)
     el.onclick = () => toggle(n)
     boxes.set(n, el)

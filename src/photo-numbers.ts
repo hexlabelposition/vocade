@@ -143,3 +143,15 @@ export function mergeReads(a: FoundNumber[], b: FoundNumber[]): FoundNumber[] {
   }
   return out
 }
+
+/**
+ * Одиночные цифры оставляем, только если в их строке есть числа длиннее
+ * («5» в «5 63 84 75»). Одиночная цифра в своей строке — почти всегда буква или
+ * значок интерфейса, прочитанный как цифра.
+ */
+export function dropLoneDigits(nums: FoundNumber[]): FoundNumber[] {
+  const digits = (n: FoundNumber) => n.text.replace(/\D/g, '').length
+  return groupRows(nums)
+    .filter((row) => row.some((n) => digits(n) > 1))
+    .flat()
+}

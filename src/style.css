@@ -426,7 +426,8 @@ button.danger {
   left: 50%;
   top: 42%;
   width: min(86vw, 480px);
-  height: min(48vw, 270px);
+  /* выше, чем нужно штрихкоду: при снимке распознаётся всё, что в рамке */
+  height: min(70vw, 390px);
   transform: translate(-50%, -50%);
   border: 2px solid #fff;
   border-radius: 12px;
@@ -451,7 +452,8 @@ button.danger {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 30%;
+  /* полоса для живого распознавания цифр: прежней высоты, как до увеличения рамки */
+  height: min(14.4vw, 81px);
   border-top: 2px dashed rgb(255 255 255 / 0.8);
 }
 .scan-label {

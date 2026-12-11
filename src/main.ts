@@ -24,6 +24,7 @@ import { addEntry, encodeWav, type WordInfo } from './journal'
 import { audioProcessing, hideReview, showReview } from './journal-ui'
 import { storage } from './storage'
 import { initList, type Format, type Source } from './list'
+import type { Shot } from './scanner'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const input = $<HTMLInputElement>('digits')
@@ -282,7 +283,7 @@ micBtn.addEventListener('click', async () => {
 // --- сканер с камеры ---
 const scannerEl = $<HTMLDivElement>('scanner')
 const scanStatus = $<HTMLParagraphElement>('scanStatus')
-let scanner: { stop(): void; capture(): Promise<HTMLCanvasElement> } | null = null
+let scanner: { stop(): void; capture(): Promise<Shot> } | null = null
 
 // серия: камера не закрывается, каждый код сразу уходит в список
 const batchBtn = $<HTMLButtonElement>('scanBatch')
@@ -322,13 +323,13 @@ $('scanClose').addEventListener('click', () => closeScanner())
 // --- снимок: выбрать числа на фото ---
 // Экран снимка сменяет сканер и занимает его запись в истории, чтобы «назад»
 // закрывал снимок, а не приложение.
-async function showPhoto(getCanvas: () => Promise<HTMLCanvasElement>) {
+async function showPhoto(getShot: () => Promise<Shot>) {
   scanStatus.textContent = 'Снимаю…'
   try {
-    const [canvas, photo] = await Promise.all([getCanvas(), import('./photo')])
+    const [shot, photo] = await Promise.all([getShot(), import('./photo')])
     closeScanner(true)
     history.replaceState({ photo: true }, '')
-    void photo.openPhoto(canvas, (codes) => {
+    void photo.openPhoto(shot, (codes) => {
       for (const code of codes) list.addCode(code, 'ocr')
       closePhoto()
       navigator.vibrate?.(40)
@@ -361,7 +362,11 @@ photoFile.addEventListener('change', () => {
   const file = photoFile.files?.[0]
   photoFile.value = '' // чтобы тот же файл можно было выбрать снова
   if (!file) return
-  void showPhoto(async () => (await import('./scanner')).fileToPhotoCanvas(file))
+  // у фото из галереи рамки нет: ищем числа по всему снимку
+  void showPhoto(async () => ({
+    canvas: await (await import('./scanner')).fileToPhotoCanvas(file),
+    region: null,
+  }))
 })
 
 $('scan').addEventListener('click', async () => {

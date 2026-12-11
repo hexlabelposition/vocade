@@ -13,6 +13,8 @@ import {
   extractNumbers,
   looksLikeOneCode,
   mergeReads,
+  dropLoneDigits,
+  type Box,
   type FoundNumber,
   type OcrWord,
 } from './photo-numbers'
@@ -101,6 +103,7 @@ const PHOTO_SIDE = 2048
 export async function recognizeNumbers(
   img: HTMLCanvasElement,
   onPass?: (pass: number, total: number) => void,
+  region: Box | null = null,
 ): Promise<FoundNumber[]> {
   const w = await getOcr()
   await w.setParameters(PHOTO_PARAMS)
@@ -109,13 +112,26 @@ export async function recognizeNumbers(
     const words: OcrWord[] = []
     for (const b of data.blocks ?? [])
       for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
-    return extractNumbers(words)
+    // в рамке берём и одиночные цифры: мусор из одиночных цифр (часы, значки,
+    // номера вкладок) почти весь снаружи. Без рамки — от двух цифр
+    return extractNumbers(words, region ? 1 : 2)
   }
   try {
     onPass?.(1, 2)
     const plain = await read(img)
     onPass?.(2, 2)
-    return mergeReads(plain, await read(prepareForOcr(img)))
+    const all = mergeReads(plain, await read(prepareForOcr(img)))
+    // Распознаём весь снимок, а оставляем только числа в рамке. Обрезать снимок до
+    // распознавания хуже: на фото монитора 3 из 6 вместо 6 из 6 — похоже,
+    // окружение помогает Tesseract'у выбрать порог яркости
+    if (!region) return all
+    return dropLoneDigits(
+      all.filter((n) => {
+        const cx = (n.x0 + n.x1) / 2
+        const cy = (n.y0 + n.y1) / 2
+        return cx >= region.x0 && cx <= region.x1 && cy >= region.y0 && cy <= region.y1
+      }),
+    )
   } finally {
     await w.setParameters(LIVE_PARAMS)
   }
@@ -168,6 +184,40 @@ export function toPhotoCanvas(src: CanvasImageSource, width: number, height: num
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(src, 0, 0, c.width, c.height)
   return c
+}
+
+/** Снимок и область рамки на нём (null — рамки нет, например фото из галереи) */
+export interface Shot {
+  canvas: HTMLCanvasElement
+  region: Box | null
+}
+
+// запас вокруг рамки: перенос рамки с видео на фото не всегда точный
+const REGION_MARGIN = 0.06
+
+/**
+ * Переносит прямоугольник из координат видео на снимок. Видео (обычно 16:9) —
+ * центральная часть кадра камеры, фото (обычно 4:3) — весь кадр, поэтому видео
+ * вписываем в фото по центру.
+ */
+function mapRegion(
+  r: { x: number; y: number; w: number; h: number },
+  vw: number,
+  vh: number,
+  pw: number,
+  ph: number,
+): Box {
+  const s = Math.min(pw / vw, ph / vh)
+  const ox = (pw - vw * s) / 2
+  const oy = (ph - vh * s) / 2
+  const mx = r.w * s * REGION_MARGIN
+  const my = r.h * s * REGION_MARGIN
+  return {
+    x0: Math.max(0, ox + r.x * s - mx),
+    y0: Math.max(0, oy + r.y * s - my),
+    x1: Math.min(pw, ox + (r.x + r.w) * s + mx),
+    y1: Math.min(ph, oy + (r.y + r.h) * s + my),
+  }
 }
 
 /** Фото из галереи */
@@ -261,7 +311,7 @@ export async function startScanner(
   ui: ScannerUi,
   onResult: (r: ScanResult) => void,
   batch: () => boolean = () => false,
-): Promise<{ stop(): void; capture(): Promise<HTMLCanvasElement> }> {
+): Promise<{ stop(): void; capture(): Promise<Shot> }> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: false,
     video: {
@@ -426,20 +476,24 @@ export async function startScanner(
   }
 
   /**
-   * Снимок для распознавания всего кадра. Где есть ImageCapture (Chrome на Android),
+   * Снимок и область рамки на нём. Где есть ImageCapture (Chrome на Android),
    * берём полноразмерное фото с камеры: оно намного чётче кадра видео.
    */
-  async function capture(): Promise<HTMLCanvasElement> {
+  async function capture(): Promise<Shot> {
+    const { videoWidth: vw, videoHeight: vh } = ui.video
+    const frame = cropRect(ui.video, ui.frame)
     type ImageCaptureCtor = new (t: MediaStreamTrack) => { takePhoto(): Promise<Blob> }
     const IC = (window as unknown as { ImageCapture?: ImageCaptureCtor }).ImageCapture
+    let canvas: HTMLCanvasElement | null = null
     if (IC && track.readyState === 'live') {
       try {
-        return await fileToPhotoCanvas(await new IC(track).takePhoto())
+        canvas = await fileToPhotoCanvas(await new IC(track).takePhoto())
       } catch (err) {
         console.warn('takePhoto', err)
       }
     }
-    return toPhotoCanvas(ui.video, ui.video.videoWidth, ui.video.videoHeight)
+    canvas ??= toPhotoCanvas(ui.video, vw, vh)
+    return { canvas, region: mapRegion(frame, vw, vh, canvas.width, canvas.height) }
   }
 
   return { stop, capture }
