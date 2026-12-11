@@ -514,7 +514,14 @@ export async function startScanner(
         },
       })
       ui.video.srcObject = stream
-      await ui.video.play()
+      try {
+        await ui.video.play()
+      } catch (err) {
+        // stop() ещё не существует: без этого камера осталась бы включённой
+        stream.getTracks().forEach((t) => t.stop())
+        ui.video.srcObject = null
+        throw err
+      }
       return stream
     },
     openedAt,
