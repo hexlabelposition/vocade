@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vocade — бенчмарк OCR</title>
+    <style>
+      body {
+        font:
+          14px system-ui,
+          sans-serif;
+        margin: 16px;
+      }
+      pre {
+        white-space: pre-wrap;
+      }
+      #samples canvas {
+        width: 200px;
+        margin: 2px;
+        border: 1px solid #ccc;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- только для разработки: bun run dev, затем /vocade/bench.html; в сборку не входит -->
+    <h1>Бенчмарк полосы цифр</h1>
+    <p>
+      Экспорт журнала (необязательно): <input type="file" id="file" accept=".json" />
+      <button id="run">Запустить</button>
+    </p>
+    <pre id="out"></pre>
+    <details>
+      <summary>Кадры синтетического набора</summary>
+      <div id="samples"></div>
+    </details>
+    <script type="module" src="/src/bench-page.ts"></script>
+  </body>
+</html>
