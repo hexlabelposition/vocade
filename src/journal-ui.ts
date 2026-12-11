@@ -190,6 +190,7 @@ async function renderJournal() {
   scanStats.textContent = [
     `Штрихкод: ${bar.length} кадров, цифры под ним прочитаны ${barOk} (${percent(barOk, bar.length)})`,
     statsLine('Цифры камерой', ocr),
+    `Время до результата (медиана, последние 50): штрихкод ${medianTime(bar)}, цифры ${medianTime(ocr)}`,
   ].join('\n')
   scanList.replaceChildren(...scans.map(renderScan))
 }
@@ -271,6 +272,16 @@ function renderEntry(e: Entry): HTMLLIElement {
   return li
 }
 
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1).replace('.', ',')} с`
+
+function medianTime(scans: ScanSample[]) {
+  const t = scans
+    .slice(0, 50) // новые сверху: сравнение «до/после» видно по свежим
+    .flatMap((s) => (s.ms === undefined ? [] : [s.ms]))
+    .sort((a, b) => a - b)
+  return t.length ? seconds(t[Math.floor(t.length / 2)]) : '—'
+}
+
 function renderScan(s: ScanSample): HTMLLIElement {
   const truth = scanTruth(s)
   const good = truth === null ? undefined : readMatches(s.read, truth)
@@ -279,7 +290,8 @@ function renderScan(s: ScanSample): HTMLLIElement {
     el(
       'div',
       'entry-meta',
-      `${new Date(s.at).toLocaleString('ru')} · ${s.kind === 'barcode' ? 'штрихкод' : 'цифры'}`,
+      `${new Date(s.at).toLocaleString('ru')} · ${s.kind === 'barcode' ? 'штрихкод' : 'цифры'}` +
+        (s.ms === undefined ? '' : ` · за ${seconds(s.ms)}`),
     ),
   )
   const url = URL.createObjectURL(s.image)

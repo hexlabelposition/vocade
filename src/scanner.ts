@@ -64,6 +64,8 @@ export interface ScanResult {
   frame?: HTMLCanvasElement
   /** что Tesseract прочитал на этом кадре (числа через пробел); у штрихкода не задано */
   read?: string
+  /** сколько мс ушло на считывание: от включения камеры, в серии — от прошлого кода */
+  ms?: number
 }
 
 export interface ScannerUi {
@@ -422,6 +424,7 @@ export async function startScanner(
   }
   let lastText = '' // последний отданный код — для серии
   let pausedUntil = 0
+  let since = performance.now() // для ScanResult.ms
 
   setupCameraControls(track, ui)
   // Кнопки выбора не должны прыгать под пальцем: Tesseract на соседних кадрах
@@ -447,6 +450,7 @@ export async function startScanner(
 
   const finish = (r: ScanResult) => {
     if (stopped) return
+    r.ms = Math.round(performance.now() - since)
     if (!batch()) {
       stop()
       onResult(r)
@@ -455,6 +459,7 @@ export async function startScanner(
     if (r.text === lastText) return
     lastText = r.text
     pausedUntil = performance.now() + BATCH_COOLDOWN_MS
+    since = pausedUntil
     ocrReads.length = 0
     ocrFrames.length = 0
     hidePick()

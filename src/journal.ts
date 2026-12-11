@@ -43,6 +43,8 @@ export interface ScanSample {
   read: string
   /** что взяли: код со штрихкода или принятые цифры */
   taken: string
+  /** сколько мс ушло на считывание (от включения камеры или прошлого кода в серии) */
+  ms?: number
   verdict?: 'ok' | 'wrong'
   /** правильные цифры, если verdict === 'wrong' */
   expected?: string

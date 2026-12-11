@@ -159,6 +159,7 @@ async function saveScan(
   source: Source,
   frame: HTMLCanvasElement,
   read: string | undefined,
+  ms: number | undefined,
   readDigits: (f: HTMLCanvasElement) => Promise<string>,
 ): Promise<number | null> {
   const kind = source === 'barcode' ? 'barcode' : 'ocr'
@@ -173,6 +174,7 @@ async function saveScan(
       image,
       read: read ?? (await readDigits(frame)),
       taken: text,
+      ms,
     })
   } catch (err) {
     console.error('journal', err)
@@ -445,8 +447,8 @@ $('scan').addEventListener('click', async () => {
         torch: $<HTMLButtonElement>('scanTorch'),
         zoom: $<HTMLButtonElement>('scanZoom'),
       },
-      ({ text, source, frame, read }) => {
-        const saved = frame ? saveScan(text, source, frame, read, readDigitsText) : null
+      ({ text, source, frame, read, ms }) => {
+        const saved = frame ? saveScan(text, source, frame, read, ms, readDigitsText) : null
         if (batch) {
           const { number, duplicateOf } = list.addCode(text, source)
           batchAdded++
