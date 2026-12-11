@@ -133,11 +133,11 @@ h1 {
   display: flex;
   gap: 6px;
 }
-.kbd-row button.icon {
+.kbd-row button.ghost.icon {
   height: 40px;
 }
 /* квадратные кнопки с иконками Lucide */
-button.icon {
+button.ghost.icon {
   flex: none;
   width: 44px;
   padding: 0;
