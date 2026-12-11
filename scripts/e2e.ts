@@ -281,9 +281,13 @@ async function runScenario(base: string, mode: string, scenario: (typeof scenari
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
             const db = request.result;
-            const read = db.transaction('timings').objectStore('timings').count();
+            const read = db.transaction('timings').objectStore('timings').getAll();
             read.onerror = () => { db.close(); reject(read.error); };
-            read.onsuccess = () => { db.close(); resolve(read.result >= ${phases.length}); };
+            read.onsuccess = () => {
+              db.close();
+              const seen = new Set(read.result.map((row) => row.phase));
+              resolve(${JSON.stringify(phases)}.every((phase) => seen.has(phase)));
+            };
           };
         })`,
         'замеры производительности',
@@ -307,10 +311,12 @@ async function runScenario(base: string, mode: string, scenario: (typeof scenari
         session: number
         status: string
       }[]
+      // Каждый нужный замер есть хотя бы раз. Лишние (новые фазы, повторная загрузка
+      // модели) не ошибка: точное число записей делало бы проверку хрупкой.
       if (
         !Array.isArray(journal.entries) ||
         journal.scans?.[0]?.taken !== scenario.expected ||
-        timings?.length !== phases.length ||
+        !Array.isArray(timings) ||
         !phases.every((phase) =>
           timings.some(
             (row) =>
