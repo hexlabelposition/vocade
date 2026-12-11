@@ -6,6 +6,7 @@
       "name": "vocade",
       "dependencies": {
         "jsbarcode": "^3.12.3",
+        "lucide": "^1.90.0",
         "qrcode": "^1.5.4",
         "vosk-browser": "^0.0.8",
       },
@@ -658,6 +659,8 @@
     "lodash.debounce": ["lodash.debounce@4.0.8", "", {}, "sha512-FT1yDzDYEoYWhnSGnpE/4Kj1fLZkDFyqRb7fNt6FdYOSxlUWAtp42Eh6Wb0rGIv/m9Bgo7x4GhQbm5Ys4SG5ow=="],
 
     "lru-cache": ["lru-cache@5.1.1", "", { "dependencies": { "yallist": "^3.0.2" } }, "sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w=="],
+
+    "lucide": ["lucide@1.90.0", "", {}, "sha512-AsGUFiLmVPA635TI1gzqFw7f7hJOzluHG0y+mQndU5uDgMf7LDbCHoJUGdHGau+yM/F1VutuNg6PXywwMRsVXg=="],
 
     "magic-string": ["magic-string@0.30.21", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.5" } }, "sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ=="],
 

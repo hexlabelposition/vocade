@@ -114,19 +114,39 @@ h1 {
 
 .input-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 .input-row input {
   flex: 1;
   min-width: 0;
   font: inherit;
-  font-size: 22px;
+  font-size: 20px;
   letter-spacing: 1px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--fg);
+}
+/* выбор клавиатуры: две иконки под полем */
+.kbd-row {
+  display: flex;
+  gap: 6px;
+}
+.kbd-row button.icon {
+  height: 40px;
+}
+/* квадратные кнопки с иконками Lucide */
+button.icon {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+button.icon svg {
+  width: 20px;
+  height: 20px;
 }
 button.ghost {
   font: inherit;

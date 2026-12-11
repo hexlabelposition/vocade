@@ -28,9 +28,36 @@
       </section>
 
       <div class="input-row">
-        <input id="digits" inputmode="numeric" autocomplete="off" placeholder="Цифры" />
-        <button id="backspace" class="ghost" aria-label="Удалить последнюю цифру">⌫</button>
-        <button id="clear" class="ghost">Сброс</button>
+        <input
+          id="digits"
+          inputmode="numeric"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="Код"
+        />
+        <button
+          id="backspace"
+          class="ghost icon"
+          aria-label="Удалить последний символ"
+          title="Стереть"
+        >
+          <i data-lucide="delete"></i>
+        </button>
+        <button id="clear" class="ghost icon danger" aria-label="Очистить поле" title="Сброс">
+          <i data-lucide="trash-2"></i>
+        </button>
+      </div>
+
+      <div class="kbd-row">
+        <!-- какую клавиатуру открыть: только цифры или полную (для «/», букв и т.п.) -->
+        <button id="kbdDigits" class="ghost icon" aria-label="Цифровая клавиатура" title="Цифры">
+          <i data-lucide="hash"></i>
+        </button>
+        <button id="kbdText" class="ghost icon" aria-label="Полная клавиатура" title="Текст">
+          <i data-lucide="keyboard"></i>
+        </button>
       </div>
 
       <p class="partial" id="partial">&nbsp;</p>

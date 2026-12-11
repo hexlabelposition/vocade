@@ -1,6 +1,7 @@
 import './style.css'
 import JsBarcode from 'jsbarcode'
 import QRCode from 'qrcode'
+import { createIcons, Delete, Hash, Keyboard, Trash2 } from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
 import { addEntry, encodeWav, type WordInfo } from './journal'
@@ -23,8 +24,11 @@ const formatButtons = document.querySelectorAll<HTMLButtonElement>('[data-format
 let format: Format = storage.get('format') === 'QR' ? 'QR' : 'CODE128'
 let listener: Listener | null = null
 
+// Code128 кодирует только ASCII, поэтому кириллицу и прочее из поля убираем
+const NOT_ASCII = /[^\x20-\x7e]/g
+
 async function render() {
-  const value = input.value.replace(/\D/g, '')
+  const value = input.value.replace(NOT_ASCII, '')
   if (input.value !== value) input.value = value
 
   const empty = value.length === 0
@@ -127,6 +131,33 @@ async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number
 formatButtons.forEach((b) =>
   b.addEventListener('click', () => setFormat(b.dataset.format as Format)),
 )
+// --- клавиатура ---
+// По умолчанию поле открывает цифровую клавиатуру (inputmode="numeric"), кнопки
+// ниже открывают нужную явно. Клавиатура меняется только при новом фокусе, поэтому
+// сначала снимаем фокус. Всё синхронно в обработчике клика: иначе iOS не откроет
+// клавиатуру.
+function openKeyboard(mode: 'numeric' | 'text') {
+  input.blur()
+  input.inputMode = mode
+  input.focus()
+  // курсор в конец: обычно дописываем, например «/12» к номеру
+  const end = input.value.length
+  input.setSelectionRange(end, end)
+}
+for (const [id, mode] of [
+  ['kbdDigits', 'numeric'],
+  ['kbdText', 'text'],
+] as const) {
+  const btn = $(id)
+  // не даём кнопке забрать фокус у поля на pointerdown (см. micBtn ниже)
+  btn.addEventListener('pointerdown', (e) => e.preventDefault())
+  btn.addEventListener('click', () => openKeyboard(mode))
+}
+// после закрытия клавиатуры тап по полю снова открывает цифры
+input.addEventListener('blur', () => {
+  input.inputMode = 'numeric'
+})
+
 input.addEventListener('input', () => {
   void render()
   onManualEdit()
@@ -223,6 +254,7 @@ if (vv) {
 }
 
 // --- старт ---
+createIcons({ icons: { Delete, Hash, Keyboard, Trash2 } })
 setFormat(format)
 // кнопка доступна сразу, а спиннер в ней показывает, что модель ещё грузится
 loadModel()

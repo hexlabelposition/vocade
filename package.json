@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "jsbarcode": "^3.12.3",
+    "lucide": "^1.90.0",
     "qrcode": "^1.5.4",
     "vosk-browser": "^0.0.8"
   },
