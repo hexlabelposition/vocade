@@ -6,7 +6,9 @@
 // экспорт журнала — кадры сканера с известными правильными цифрами.
 
 import { readMatches } from './journal'
-import { recognizeDigits } from './scanner'
+import { loadPaddle, paddleRead } from './paddle'
+import { digitGroups } from './photo-numbers'
+import { recognizeDigits, stretchContrast } from './scanner'
 
 export interface Sample {
   /** вид искажения или 'журнал' */
@@ -36,7 +38,21 @@ const tesseract: Engine = {
   },
 }
 
-export const ENGINES: Engine[] = [tesseract]
+/** PP-OCRv5: числа из прочитанной строки; contrast — с той же растяжкой, что у Tesseract */
+const paddle = (contrast: boolean): Engine => ({
+  name: contrast ? 'paddle+контраст' : 'paddle',
+  async init() {
+    await loadPaddle()
+    await paddleRead(blank())
+  },
+  async read(frame) {
+    const c = copy(frame)
+    if (contrast) stretchContrast(c)
+    return digitGroups(await paddleRead(c)).join(' ')
+  },
+})
+
+export const ENGINES: Engine[] = [tesseract, paddle(false), paddle(true)]
 
 function blank() {
   const c = document.createElement('canvas')

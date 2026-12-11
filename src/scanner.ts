@@ -359,7 +359,7 @@ function copyCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
  * целиком верно читали в 4 кадрах из 40, с растяжкой — в 15; чистые строки
  * читаются как прежде. Порог (Оцу, адаптивный) и размытие хуже растяжки.
  */
-function stretchContrast(c: HTMLCanvasElement) {
+export function stretchContrast(c: HTMLCanvasElement) {
   const ctx = c.getContext('2d', { willReadFrequently: true })!
   const img = ctx.getImageData(0, 0, c.width, c.height)
   const p = img.data
