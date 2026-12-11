@@ -26,7 +26,7 @@ import { addEntry, addScan, encodeWav, type WordInfo } from './journal'
 import { audioProcessing, hideReview, reviewScan, reviewVoice, showReview } from './journal-ui'
 import { storage } from './storage'
 import { initList, type Format, type Source } from './list'
-import type { ScanResult, Shot } from './scanner'
+import type { OcrEngine, ScanResult, Shot } from './scanner'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const input = $<HTMLInputElement>('digits')
@@ -155,8 +155,8 @@ async function saveToJournal(s: Session, audio: Float32Array, sampleRate: number
  * читает уже здесь, в фоне: так видно, насколько он справляется
  */
 async function saveScan(
-  { text, source, frame, read, ms, decoder }: ScanResult & { frame: HTMLCanvasElement },
-  readDigits: (f: HTMLCanvasElement) => Promise<string>,
+  { text, source, frame, read, ms, decoder, engine }: ScanResult & { frame: HTMLCanvasElement },
+  readDigits: (f: HTMLCanvasElement) => Promise<{ read: string; engine: OcrEngine }>,
 ): Promise<number | null> {
   const kind = source === 'barcode' ? 'barcode' : 'ocr'
   // штрихкод с буквами по цифрам не проверить
@@ -164,11 +164,14 @@ async function saveScan(
   try {
     const image = await new Promise<Blob | null>((r) => frame.toBlob(r, 'image/jpeg', 0.9))
     if (!image) return null
+    // у штрихкода цифры на кадре ещё не читали — читаем тем же, чем сканер
+    const ocr = read === undefined ? await readDigits(frame) : { read, engine }
     return await addScan({
       at: Date.now(),
       kind,
       image,
-      read: read ?? (await readDigits(frame)),
+      read: ocr.read,
+      engine: ocr.engine,
       taken: text,
       ms,
       decoder,
@@ -444,9 +447,9 @@ $('scan').addEventListener('click', async () => {
         torch: $<HTMLButtonElement>('scanTorch'),
         zoom: $<HTMLButtonElement>('scanZoom'),
       },
-      ({ text, source, frame, read, ms, decoder }) => {
+      ({ text, source, frame, read, ms, decoder, engine }) => {
         const saved = frame
-          ? saveScan({ text, source, frame, read, ms, decoder }, readDigitsText)
+          ? saveScan({ text, source, frame, read, ms, decoder, engine }, readDigitsText)
           : null
         if (batch) {
           const { number, duplicateOf } = list.addCode(text, source)

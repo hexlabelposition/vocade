@@ -185,12 +185,22 @@ async function renderJournal() {
 
   const scans = await listScans()
   const bar = scans.filter((s) => s.kind === 'barcode')
-  const barOk = bar.filter((s) => readMatches(s.read, s.taken)).length
   const ocr = scans.filter((s) => s.kind === 'ocr')
+  // по движкам отдельно: так видно, лучше ли новый на тех же наклейках
+  const lines = ENGINES.flatMap(([engine, label]) => {
+    const b = bar.filter((s) => engineOf(s) === engine)
+    const o = ocr.filter((s) => engineOf(s) === engine)
+    if (!b.length && !o.length) return []
+    const ok = b.filter((s) => readMatches(s.read, s.taken)).length
+    return [
+      `${label} — под штрихкодом прочитано ${ok} из ${b.length} (${percent(ok, b.length)})`,
+      statsLine(`${label} — цифры камерой`, o),
+      `${label} — время до цифр (медиана, последние 50): ${medianTime(o)}`,
+    ]
+  })
   scanStats.textContent = [
-    `Штрихкод: ${bar.length} кадров, цифры под ним прочитаны ${barOk} (${percent(barOk, bar.length)})`,
-    statsLine('Цифры камерой', ocr),
-    `Время до результата (медиана, последние 50): штрихкод ${medianTime(bar)}, цифры ${medianTime(ocr)}`,
+    ...lines,
+    `Время до штрихкода (медиана, последние 50): ${medianTime(bar)}`,
   ].join('\n')
   scanList.replaceChildren(...scans.map(renderScan))
 }
@@ -272,6 +282,13 @@ function renderEntry(e: Entry): HTMLLIElement {
   return li
 }
 
+const ENGINES = [
+  ['paddle', 'PP-OCR'],
+  ['tesseract', 'Tesseract'],
+] as const
+// в записях до PP-OCR движка нет — их читал Tesseract
+const engineOf = (s: ScanSample) => s.engine ?? 'tesseract'
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1).replace('.', ',')} с`
 
 function medianTime(scans: ScanSample[]) {
@@ -296,7 +313,8 @@ function renderScan(s: ScanSample): HTMLLIElement {
           : s.decoder === 'native'
             ? 'штрихкод (системный)'
             : 'штрихкод (ZXing)') +
-        (s.ms === undefined ? '' : ` · за ${seconds(s.ms)}`),
+        (s.ms === undefined ? '' : ` · за ${seconds(s.ms)}`) +
+        ` · ${engineOf(s) === 'paddle' ? 'PP-OCR' : 'Tesseract'}`,
     ),
   )
   const url = URL.createObjectURL(s.image)

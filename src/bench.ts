@@ -6,9 +6,8 @@
 // экспорт журнала — кадры сканера с известными правильными цифрами.
 
 import { readMatches } from './journal'
-import { loadPaddle, paddleRead } from './paddle'
-import { digitGroups } from './photo-numbers'
-import { recognizeDigits, stretchContrast } from './scanner'
+import { loadPaddle } from './paddle'
+import { paddleStrip, recognizeDigits, tesseractStrip, type StripReader } from './scanner'
 
 export interface Sample {
   /** вид искажения или 'журнал' */
@@ -26,33 +25,27 @@ export interface Engine {
   read(frame: HTMLCanvasElement): Promise<string>
 }
 
-/** то, что сейчас работает в сканере: растяжка контраста + Tesseract */
-const tesseract: Engine = {
-  name: 'tesseract',
+/**
+ * Движок так, как его вызывает сканер: растяжка контраста, распознавание,
+ * числа строки (тире, группы, отсев слишком коротких и «1111…»)
+ */
+const strip = (name: string, reader: StripReader, load: () => Promise<unknown>): Engine => ({
+  name,
   async init() {
-    await recognizeDigits(blank())
+    await load()
+    await recognizeDigits(blank(), reader)
   },
   async read(frame) {
-    const r = await recognizeDigits(copy(frame))
+    const r = await recognizeDigits(copy(frame), reader)
     return r ? r.groups.join(' ') : ''
-  },
-}
-
-/** PP-OCRv5: числа из прочитанной строки; contrast — с той же растяжкой, что у Tesseract */
-const paddle = (contrast: boolean): Engine => ({
-  name: contrast ? 'paddle+контраст' : 'paddle',
-  async init() {
-    await loadPaddle()
-    await paddleRead(blank())
-  },
-  async read(frame) {
-    const c = copy(frame)
-    if (contrast) stretchContrast(c)
-    return digitGroups(await paddleRead(c)).join(' ')
   },
 })
 
-export const ENGINES: Engine[] = [tesseract, paddle(false), paddle(true)]
+export const ENGINES: Engine[] = [
+  strip('tesseract', tesseractStrip(), async () => {}),
+  // PP-OCR — то, чем сканер читает полосу; Tesseract — запасной
+  strip('paddle', paddleStrip, loadPaddle),
+]
 
 function blank() {
   const c = document.createElement('canvas')

@@ -38,6 +38,8 @@ export default defineConfig({
   // GitHub Pages project page: https://hexlabelposition.github.io/vocade/
   base: '/vocade/',
   define: { __MODEL_FILE__: JSON.stringify(modelFile()) },
+  // воркер PP-OCR — ES-модуль: onnxruntime внутри грузит части через import()
+  worker: { format: 'es' },
   plugins: [
     ...(https ? [basicSsl()] : []),
     VitePWA({
@@ -62,8 +64,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // модель речи и сканер (wasm, данные OCR) кладём в precache: после первого открытия всё работает без сети
-        globPatterns: ['**/*.{js,css,html,svg,png,gz,wasm}'],
+        // модель речи и сканер (wasm, данные и модели OCR) кладём в precache: после первого открытия всё работает без сети
+        // + модель PP-OCR (onnx) и её словарь
+        globPatterns: ['**/*.{js,css,html,svg,png,gz,wasm,onnx}', 'ocr/*.txt'],
         maximumFileSizeToCacheInBytes: 100 * 1024 * 1024,
       },
     }),

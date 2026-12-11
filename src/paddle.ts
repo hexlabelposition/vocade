@@ -1,47 +1,77 @@
 // Распознавание строки моделью PP-OCRv5 (английская mobile, ONNX) через
-// onnxruntime-web в wasm. Модель и словарь скачивает scripts/fetch-ocr-model.sh
+// onnxruntime-web в wasm, в отдельном потоке (paddle-worker.ts). Модель и словарь скачивает scripts/fetch-ocr-model.sh
 // в public/ocr. Только распознавание строки, без поиска текста на картинке:
 // полоса цифр в сканере — это и есть одна строка.
 
-import * as ort from 'onnxruntime-web/wasm'
-import ortWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url'
+import type { FromWorker, ToWorker } from './paddle-worker'
 
 // высота входа модели PP-OCRv5 rec; ширина любая, пропорционально кадру
 const H = 48
 // длиннее не бывает: полоса в сканере ~5:1, это с большим запасом
 const MAX_W = 960
 
+type Result = Extract<FromWorker, { type: 'result' }>
+
 interface Model {
-  session: ort.InferenceSession
-  /** индекс класса → символ; 0 — пусто (CTC blank) */
-  chars: string[]
+  run(input: Float32Array, w: number): Promise<Result>
 }
+
+// Потоков с моделью: сканер читает полосу двумя по очереди — совпадения
+// набираются вдвое быстрее. Каждый держит свою копию модели (~8 МБ)
+export const PADDLE_THREADS = 2
 
 let model: Promise<Model> | null = null
 
+/** Один поток с моделью; промис отклоняется, если модель не загрузилась */
+function startWorker(): Promise<{ run: Model['run']; busy(): number }> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./paddle-worker.ts', import.meta.url), { type: 'module' })
+    let id = 0
+    const pending = new Map<number, { ok(r: Result): void; fail(e: Error): void }>()
+    const send = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer)
+    const api = {
+      busy: () => pending.size,
+      run: (input: Float32Array, w: number) =>
+        new Promise<Result>((ok, fail) => {
+          pending.set(++id, { ok, fail })
+          send({ type: 'run', id, input, w, h: H }, [input.buffer])
+        }),
+    }
+    worker.onmessage = (e: MessageEvent<FromWorker>) => {
+      const m = e.data
+      if (m.type === 'ready') resolve(api)
+      else if (m.type === 'result') {
+        pending.get(m.id)?.ok(m)
+        pending.delete(m.id)
+      } else if (m.id !== undefined) {
+        pending.get(m.id)?.fail(new Error(m.message))
+        pending.delete(m.id)
+      } else {
+        worker.terminate()
+        reject(new Error(m.message))
+      }
+    }
+    worker.onerror = (e) => {
+      worker.terminate()
+      reject(new Error(`PP-OCR worker: ${e.message}`))
+    }
+    const base = new URL(`${import.meta.env.BASE_URL}ocr/`, location.href).href
+    send({ type: 'init', model: `${base}paddle-rec.onnx`, dict: `${base}paddle-dict.txt` })
+  })
+}
+
+/**
+ * Потоки с моделью; промис отклоняется, если не загрузился ни один. Кадр
+ * уходит в наименее занятый поток
+ */
 export function loadPaddle(): Promise<Model> {
   model ??= (async () => {
-    ort.env.wasm.wasmPaths = { wasm: ortWasmUrl }
-    // потоки wasm нужны SharedArrayBuffer, а он есть только при cross-origin
-    // isolation (GitHub Pages её не даёт) — тогда один поток
-    ort.env.wasm.numThreads = crossOriginIsolated
-      ? Math.min(4, navigator.hardwareConcurrency || 1)
-      : 1
-    const base = `${import.meta.env.BASE_URL}ocr/`
-    const [session, dict] = await Promise.all([
-      ort.InferenceSession.create(`${base}paddle-rec.onnx`, {
-        executionProviders: ['wasm'],
-        graphOptimizationLevel: 'all',
-      }),
-      fetch(`${base}paddle-dict.txt`).then((r) => {
-        if (!r.ok) throw new Error(`словарь PP-OCR: ${r.status}`)
-        return r.text()
-      }),
-    ])
-    const lines = dict.replace(/\r/g, '').split('\n')
-    if (lines.at(-1) === '') lines.pop()
-    // как в PaddleOCR: blank в начале, пробел в конце (use_space_char)
-    return { session, chars: ['', ...lines, ' '] }
+    const all = await Promise.allSettled(Array.from({ length: PADDLE_THREADS }, startWorker))
+    const ok = all.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+    if (!ok.length) throw (all[0] as PromiseRejectedResult).reason
+    return {
+      run: (input, w) => ok.reduce((a, b) => (b.busy() < a.busy() ? b : a)).run(input, w),
+    }
   })()
   model.catch(() => (model = null))
   return model
@@ -116,9 +146,16 @@ export function textRect(src: HTMLCanvasElement): Rect {
   }
 }
 
-/** Текст строки на картинке (как прочитала модель, все символы) */
-export async function paddleRead(src: HTMLCanvasElement): Promise<string> {
-  const { session, chars } = await loadPaddle()
+export interface PaddleRead {
+  /** как прочитала модель, все символы */
+  text: string
+  /** символы текста и середина каждого по x, в пикселях src (примерно: по шагу CTC) */
+  chars: { c: string; x: number }[]
+}
+
+/** Текст строки на картинке */
+export async function paddleRead(src: HTMLCanvasElement): Promise<PaddleRead> {
+  const { run } = await loadPaddle()
   const r = textRect(src)
   const w = Math.max(16, Math.min(MAX_W, Math.round((H * r.w) / r.h)))
   const c = document.createElement('canvas')
@@ -136,25 +173,10 @@ export async function paddleRead(src: HTMLCanvasElement): Promise<string> {
     input[n + i] = px[i * 4 + 1] / 127.5 - 1
     input[2 * n + i] = px[i * 4] / 127.5 - 1
   }
-  const feeds = { [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, H, w]) }
-  const out = (await session.run(feeds))[session.outputNames[0]]
-  const [, steps, classes] = out.dims as number[]
-  const probs = out.data as Float32Array
-  // CTC: на каждом шаге самый вероятный класс, повторы схлопываем, blank выкидываем
-  let text = ''
-  let prev = 0
-  for (let t = 0; t < steps; t++) {
-    let best = 0
-    let bestP = -Infinity
-    for (let k = 0; k < classes; k++) {
-      const p = probs[t * classes + k]
-      if (p > bestP) {
-        bestP = p
-        best = k
-      }
-    }
-    if (best !== prev && best !== 0) text += chars[best] ?? ''
-    prev = best
+  const out = await run(input, w)
+  return {
+    text: out.text,
+    // шаг модели — полоска входа шириной w/steps: переводим в координаты src
+    chars: out.chars.map(({ c, t }) => ({ c, x: r.x + ((t + 0.5) / out.steps) * r.w })),
   }
-  return text
 }

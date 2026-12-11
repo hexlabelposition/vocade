@@ -47,6 +47,8 @@ export interface ScanSample {
   ms?: number
   /** кто прочитал штрихкод: встроенный в браузер детектор или ZXing */
   decoder?: 'native' | 'zxing'
+  /** чем прочитаны цифры (read); в старых записях нет — это Tesseract */
+  engine?: 'paddle' | 'tesseract'
   verdict?: 'ok' | 'wrong'
   /** правильные цифры, если verdict === 'wrong' */
   expected?: string

@@ -68,6 +68,8 @@ export interface ScanResult {
   ms?: number
   /** кто прочитал штрихкод */
   decoder?: BarcodeDecoder
+  /** чем прочитаны цифры (read) */
+  engine?: OcrEngine
 }
 
 export interface ScannerUi {
@@ -314,19 +316,69 @@ const ZXING_EVERY = 4
  * слегка размытом кадре он читает цифры верно, но оценивает себя в 0–2 из 100.
  * Надёжность даёт голосование по нескольким кадрам (см. OCR_AGREE).
  */
+/** чем распознаётся полоса цифр */
+export type OcrEngine = 'paddle' | 'tesseract'
+
+/** Текст полосы и слова с рамками символов (по ним делится строка через тире) */
+export type StripReader = (img: HTMLCanvasElement) => Promise<{ text: string; words: OcrWord[] }>
+
+export const tesseractStrip =
+  (worker?: Worker): StripReader =>
+  async (img) => {
+    const w = worker ?? (await getOcr())
+    const { data } = await w.recognize(img, {}, { text: true, blocks: true })
+    const words: OcrWord[] = []
+    for (const b of data.blocks ?? [])
+      for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
+    return { text: data.text, words }
+  }
+
+/**
+ * PP-OCRv5: на полосе цифр с камеры точнее Tesseract — на снятом экране и на
+ * наклейке вживую (неровный свет, блик) в бенчмарке 95–100% против 45–50%.
+ * Рамки символов — по шагам модели, для деления строки через тире этого хватает.
+ */
+export const paddleStrip: StripReader = async (img) => {
+  const { paddleRead } = await import('./paddle')
+  const { text, chars } = await paddleRead(img)
+  if (!chars.length) return { text, words: [] }
+  const box = (x0: number, x1: number) => ({ x0, x1, y0: 0, y1: img.height })
+  const word: OcrWord = {
+    text,
+    bbox: box(chars[0].x, chars[chars.length - 1].x),
+    symbols: chars.map((ch) => ({ text: ch.c, bbox: box(ch.x, ch.x) })),
+  }
+  return { text, words: [word] }
+}
+
+const stripReader = (engine: OcrEngine) => (engine === 'paddle' ? paddleStrip : tesseractStrip())
+
+let paddleReady: Promise<boolean> | null = null
+
+/** Загружается ли PP-OCR (модель и onnxruntime); нет — полосу читает Tesseract */
+function livePaddle(): Promise<boolean> {
+  paddleReady ??= import('./paddle')
+    .then((m) => m.loadPaddle())
+    .then(
+      () => true,
+      (err) => {
+        console.warn('PP-OCR не загрузился, цифры читает Tesseract', err)
+        paddleReady = null // в следующий раз попробуем снова
+        return false
+      },
+    )
+  return paddleReady
+}
+
 export async function recognizeDigits(
   img: HTMLCanvasElement,
-  worker?: Worker,
+  read: StripReader = tesseractStrip(),
 ): Promise<{ digits: string; groups: string[]; center: string | null } | null> {
   stretchContrast(img)
-  const w = worker ?? (await getOcr())
-  const { data } = await w.recognize(img, {}, { text: true, blocks: true })
-  const words: OcrWord[] = []
-  for (const b of data.blocks ?? [])
-    for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
+  const { text, words } = await read(img)
   // через тире — разные числа: предлагаем их по частям, главное — то, что в центре
   const dash = dashParts(words, img.width)
-  const groups = dash?.parts ?? digitGroups(data.text)
+  const groups = dash?.parts ?? digitGroups(text)
   const digits = groups.join('')
   if (digits.length < OCR_MIN_LEN || digits.length > OCR_MAX_LEN) return null
   // полосы штрихкода, попавшие в полосу цифр, читаются как «1111…»
@@ -339,9 +391,12 @@ export async function recognizeDigits(
  * Что Tesseract читает на кадре полосы (числа через пробел, '' — ничего). Кадр
  * не меняется. Для журнала: прочитал ли он цифры под найденным штрихкодом
  */
-export async function readDigitsText(frame: HTMLCanvasElement): Promise<string> {
-  const read = await recognizeDigits(copyCanvas(frame))
-  return read ? read.groups.join(' ') : ''
+export async function readDigitsText(
+  frame: HTMLCanvasElement,
+): Promise<{ read: string; engine: OcrEngine }> {
+  const engine: OcrEngine = (await livePaddle()) ? 'paddle' : 'tesseract'
+  const read = await recognizeDigits(copyCanvas(frame), stripReader(engine))
+  return { read: read ? read.groups.join(' ') : '', engine }
 }
 
 function copyCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
@@ -459,12 +514,13 @@ export async function startScanner(
   const barcodeCanvas = document.createElement('canvas')
   const ocrReads: string[] = []
   // кадры последних распознаваний, до растяжки контраста: для журнала
-  const ocrFrames: { digits: string; read: string; frame: HTMLCanvasElement }[] = []
+  const ocrFrames: { digits: string; read: string; frame: HTMLCanvasElement; engine: OcrEngine }[] =
+    []
   /** кадр, на котором прочитаны эти цифры (самый свежий), и что на нём прочитано */
   const frameFor = (text: string) => {
     for (let i = ocrFrames.length - 1; i >= 0; i--) {
       const f = ocrFrames[i]
-      if (f.digits.includes(text)) return { frame: f.frame, read: f.read }
+      if (f.digits.includes(text)) return { frame: f.frame, read: f.read, engine: f.engine }
     }
     return {}
   }
@@ -600,7 +656,19 @@ export async function startScanner(
   // цифры: Tesseract медленнее, распознаём по кадру за раз и голосуем
   // Два потока распознают полосу по очереди, каждый — свой кадр: совпадения
   // набираются вдвое быстрее. Второй поток подключается, когда загрузится
+  // Полосу читает PP-OCR. Tesseract нужен снимку — его потоки грузим следом, в
+  // фоне. Если PP-OCR не загрузился, полосу читают два потока Tesseract
   const ocrLoop = async () => {
+    if (await livePaddle()) {
+      if (stopped) return
+      const { PADDLE_THREADS } = await import('./paddle')
+      for (let i = 0; i < PADDLE_THREADS; i++) void ocrLane(paddleStrip, 'paddle')
+      // снимок: оба потока Tesseract готовы заранее
+      void getOcr()
+        .then(() => getPhotoOcr())
+        .catch((err) => console.warn('tesseract', err))
+      return
+    }
     let first: Worker
     try {
       first = await getOcr()
@@ -609,14 +677,14 @@ export async function startScanner(
       if (!stopped) ui.status.textContent = 'Распознавание цифр не загрузилось, ищу только штрихкод'
       return
     }
-    void ocrLane(first)
+    void ocrLane(tesseractStrip(first), 'tesseract')
     getPhotoOcr().then(
-      (w) => void ocrLane(w),
+      (w) => void ocrLane(tesseractStrip(w), 'tesseract'),
       (err) => console.warn('second ocr', err),
     )
   }
 
-  const ocrLane = async (worker: Worker) => {
+  const ocrLane = async (reader: StripReader, engine: OcrEngine) => {
     const canvas = document.createElement('canvas')
     while (!stopped) {
       // новый кадр, а не тот же, что уже распознал другой поток
@@ -626,10 +694,10 @@ export async function startScanner(
         try {
           grab(ui.video, ui.digitsZone, canvas, 64)
           const frame = copyCanvas(canvas) // recognizeDigits растягивает контраст на месте
-          const read = await recognizeDigits(canvas, worker)
+          const read = await recognizeDigits(canvas, reader)
           if (stopped) return
           if (read) {
-            ocrFrames.push({ digits: read.digits, read: read.groups.join(' '), frame })
+            ocrFrames.push({ digits: read.digits, read: read.groups.join(' '), frame, engine })
             if (ocrFrames.length > OCR_WINDOW) ocrFrames.shift()
           }
           // в серии цифры уже добавленного кода не предлагаем
