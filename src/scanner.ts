@@ -84,15 +84,17 @@ const PHOTO_PARAMS = {
   tessedit_char_whitelist: '',
   tessedit_pageseg_mode: PSM.SPARSE_TEXT,
 }
-// больше на телефоне распознаётся слишком долго, меньше — мелкий текст теряется
-const PHOTO_MAX_SIDE = 2400
+// Длинная сторона снимка для распознавания. Подобрано на фото экрана монитора:
+// при 2048 все числа читаются и при уменьшении большого фото, и при увеличении
+// маленького; при 3072 Tesseract начинает путать цифры, да и медленнее
+const PHOTO_SIDE = 2048
 
 /** Все числа на снимке с их рамками (в пикселях снимка) */
 export async function recognizeNumbers(img: HTMLCanvasElement): Promise<FoundNumber[]> {
   const w = await getOcr()
   await w.setParameters(PHOTO_PARAMS)
   try {
-    const { data } = await w.recognize(img, {}, { blocks: true, text: false })
+    const { data } = await w.recognize(prepareForOcr(img), {}, { blocks: true, text: false })
     const words: OcrWord[] = []
     for (const b of data.blocks ?? [])
       for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
@@ -102,9 +104,46 @@ export async function recognizeNumbers(img: HTMLCanvasElement): Promise<FoundNum
   }
 }
 
-/** Картинка (кадр, фото, файл) на canvas, уменьшенная до PHOTO_MAX_SIDE */
+/**
+ * Копия снимка для Tesseract: серая и чуть размытая (3×3). Размытие гасит муар —
+ * полосы, которые даёт съёмка монитора и которые ломают Tesseract'у буквы.
+ * Делаем вручную, а не ctx.filter: в Safari фильтр холста есть не везде.
+ */
+function prepareForOcr(src: HTMLCanvasElement): HTMLCanvasElement {
+  const { width: w, height: h } = src
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')!
+  ctx.drawImage(src, 0, 0)
+  const img = ctx.getImageData(0, 0, w, h)
+  const d = img.data
+  const gray = new Float32Array(w * h)
+  for (let i = 0; i < w * h; i++)
+    gray[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]
+  // размытие 3×3 в два прохода: по горизонтали, потом по вертикали
+  const tmp = new Float32Array(w * h)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      tmp[i] = (gray[x > 0 ? i - 1 : i] + gray[i] + gray[x < w - 1 ? i + 1 : i]) / 3
+    }
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      const v = (tmp[y > 0 ? i - w : i] + tmp[i] + tmp[y < h - 1 ? i + w : i]) / 3
+      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v
+    }
+  ctx.putImageData(img, 0, 0)
+  return c
+}
+
+/**
+ * Картинка (кадр, фото, файл) на canvas с длинной стороной PHOTO_SIDE: большое
+ * фото уменьшаем, маленькое (скриншот, фото из мессенджера) увеличиваем
+ */
 export function toPhotoCanvas(src: CanvasImageSource, width: number, height: number) {
-  const k = Math.min(1, PHOTO_MAX_SIDE / Math.max(width, height))
+  const k = PHOTO_SIDE / Math.max(width, height)
   const c = document.createElement('canvas')
   c.width = Math.round(width * k)
   c.height = Math.round(height * k)

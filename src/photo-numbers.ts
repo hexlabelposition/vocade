@@ -54,7 +54,10 @@ export function extractNumbers(words: OcrWord[], minDigits = 3): FoundNumber[] {
     const flush = () => {
       if (!cur) return
       const text = cur.text.replace(/^\/+|\/+$/g, '')
-      if ((text.match(/\d/g)?.length ?? 0) >= minDigits) out.push({ text, ...cur.box })
+      const digits = text.match(/\d/g)?.length ?? 0
+      // «111», «1111» — обычно маркеры списка «•» или полоски, а не число
+      const junk = digits <= 4 && /^(\d)\1+$/.test(text)
+      if (digits >= minDigits && !junk) out.push({ text, ...cur.box })
       cur = null
     }
     for (const c of chars) {
