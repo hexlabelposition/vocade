@@ -391,11 +391,18 @@ export async function startScanner(
       b.onclick = () => take(text)
       return b
     }
-    ui.pick.replaceChildren(
-      ...(options.length > 1
-        ? [button(`Целиком ${digits}`, digits, true), ...options.map((g) => button(g, g))]
-        : [button(`${verb} ${digits}`, digits, true)]),
+    // Главная кнопка всегда внизу, на одном месте; отдельные числа — рядом над ней,
+    // и этот ряд растёт вверх. Что бы ни менялось в числах, главная под пальцем
+    // не сдвигается (раскладка — в .scan-pick, column-reverse)
+    const main = button(
+      options.length > 1 ? `Целиком ${digits}` : `${verb} ${digits}`,
+      digits,
+      true,
     )
+    const parts = document.createElement('div')
+    parts.className = 'pick-parts'
+    if (options.length > 1) parts.append(...options.map((g) => button(g, g)))
+    ui.pick.replaceChildren(main, parts)
     ui.pick.hidden = false
   }
   const paused = () => performance.now() < pausedUntil

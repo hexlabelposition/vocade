@@ -380,6 +380,10 @@ $('scan').addEventListener('click', async () => {
   const status = scanStatus
   batchAdded = 0
   syncBatch() // состояние кнопки серии
+  // кнопки цифр от прошлого раза не должны мелькать, пока включается камера
+  const pick = $('scanPick')
+  pick.hidden = true
+  pick.replaceChildren()
   status.textContent = 'Включаю камеру…'
   scannerEl.hidden = false
   history.pushState({ scanner: true }, '')

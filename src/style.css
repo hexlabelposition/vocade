@@ -825,9 +825,20 @@ button.ghost.list-show {
 /* выбор распознанных цифр: «Целиком …» и каждое число отдельно */
 .scan-pick {
   display: flex;
-  flex-wrap: wrap;
+  /* главная кнопка снизу, ряд чисел над ней растёт вверх */
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.pick-parts {
+  display: flex;
+  flex-wrap: wrap-reverse;
   justify-content: center;
   gap: 8px;
+}
+.pick-parts:empty {
+  display: none;
 }
 .pick-btn {
   font: inherit;
@@ -844,7 +855,7 @@ button.ghost.list-show {
   border-color: var(--accent);
   background: var(--accent);
 }
-/* «Целиком …» отдельной строкой во всю ширину: не сдвигается, когда меняются числа */
-.scan-pick:has(.pick-btn:not(.main)) .pick-btn.main {
-  flex-basis: 100%;
+/* главная — во всю ширину: крупная цель для пальца */
+.pick-btn.main {
+  width: min(360px, 100%);
 }
