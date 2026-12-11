@@ -1,6 +1,6 @@
 import type { Model, KaldiRecognizer } from 'vosk-browser'
 import { VOCABULARY } from './numbers'
-import type { WordInfo } from './journal'
+import { timeOperation, type WordInfo } from './journal'
 
 const MODEL_URL = `${import.meta.env.BASE_URL}models/${__MODEL_FILE__}`
 
@@ -8,12 +8,13 @@ let modelPromise: Promise<Model> | null = null
 
 export function loadModel(): Promise<Model> {
   // vosk (~6 МБ с WASM) грузим отдельным чанком, чтобы интерфейс открывался сразу
-  modelPromise ??= import('vosk-browser')
-    .then((v) => v.createModel(MODEL_URL))
-    .then((model) => {
-      void removeStaleModels()
-      return model
-    })
+  modelPromise ??= timeOperation('vosk-load', async () => {
+    const { createModel } = await import('vosk-browser')
+    return createModel(MODEL_URL)
+  }).then((model) => {
+    void removeStaleModels()
+    return model
+  })
   return modelPromise
 }
 

@@ -43,7 +43,7 @@ export interface ScanSample {
   read: string
   /** что взяли: код со штрихкода или принятые цифры */
   taken: string
-  /** сколько мс ушло на считывание (от включения камеры или прошлого кода в серии) */
+  /** сколько мс ушло на считывание (после запуска видео или прошлого кода в серии) */
   ms?: number
   /** кто прочитал штрихкод: встроенный в браузер детектор или ZXing */
   decoder?: 'native' | 'zxing'
@@ -52,6 +52,25 @@ export interface ScanSample {
   verdict?: 'ok' | 'wrong'
   /** правильные цифры, если verdict === 'wrong' */
   expected?: string
+}
+
+export type TimingPhase =
+  | 'app-ready'
+  | 'camera-ready'
+  | 'vosk-load'
+  | 'pp-ocr-load'
+  | 'tesseract-primary-load'
+  | 'tesseract-secondary-load'
+
+interface TimingSample {
+  at: number
+  /** Начало навигации. Объединяет замеры одной загрузки страницы. */
+  session: number
+  phase: TimingPhase
+  ms: number
+  status: 'ok' | 'error'
+  mode: string
+  standalone: boolean
 }
 
 /** Правильные цифры кадра или null, если неизвестно (цифры ещё не оценены) */
@@ -70,6 +89,8 @@ export function readMatches(read: string, truth: string): boolean {
 const DB_NAME = 'vocade-journal'
 const STORE = 'entries'
 const SCANS = 'scans'
+const TIMINGS = 'timings'
+const MAX_TIMINGS = 500
 // кадры занимают место (~10–30 КБ): старые удаляем сверх этого числа
 const MAX_SCANS = 500
 
@@ -77,15 +98,22 @@ let dbPromise: Promise<IDBDatabase> | null = null
 
 function db(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2)
+    const req = indexedDB.open(DB_NAME, 3)
     req.onupgradeneeded = () => {
       const names = req.result.objectStoreNames
       if (!names.contains(STORE))
         req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true })
       if (!names.contains(SCANS))
         req.result.createObjectStore(SCANS, { keyPath: 'id', autoIncrement: true })
+      if (!names.contains(TIMINGS)) req.result.createObjectStore(TIMINGS, { autoIncrement: true })
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      req.result.onversionchange = () => {
+        req.result.close()
+        dbPromise = null
+      }
+      resolve(req.result)
+    }
     req.onerror = () => reject(req.error)
   })
   return dbPromise
@@ -125,8 +153,60 @@ export async function listEntries(): Promise<Entry[]> {
 }
 
 export async function clearEntries(): Promise<void> {
-  await run('readwrite', (s) => s.clear())
-  await run('readwrite', (s) => s.clear(), SCANS)
+  const tx = (await db()).transaction([STORE, SCANS, TIMINGS], 'readwrite')
+  for (const name of [STORE, SCANS, TIMINGS]) tx.objectStore(name).clear()
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+async function addTiming(sample: TimingSample): Promise<void> {
+  const tx = (await db()).transaction(TIMINGS, 'readwrite')
+  const store = tx.objectStore(TIMINGS)
+  store.add(sample)
+  const keys = store.getAllKeys()
+  keys.onsuccess = () => {
+    for (const key of keys.result.slice(0, Math.max(0, keys.result.length - MAX_TIMINGS)))
+      store.delete(key)
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+export function recordTiming(
+  phase: TimingPhase,
+  start: number,
+  status: TimingSample['status'] = 'ok',
+) {
+  const sample: TimingSample = {
+    at: Date.now(),
+    session: performance.timeOrigin,
+    phase,
+    ms: Math.round(performance.now() - start),
+    status,
+    mode: import.meta.env.MODE,
+    standalone: matchMedia('(display-mode: standalone)').matches,
+  }
+  // Запись замера не должна задерживать или ломать распознавание.
+  void addTiming(sample).catch((err) => console.warn('journal timing', err))
+}
+
+export async function timeOperation<T>(
+  phase: TimingPhase,
+  operation: () => Promise<T>,
+  start = performance.now(),
+): Promise<T> {
+  try {
+    const result = await operation()
+    recordTiming(phase, start)
+    return result
+  } catch (err) {
+    recordTiming(phase, start, 'error')
+    throw err
+  }
 }
 
 export async function addScan(e: Omit<ScanSample, 'id'>): Promise<number> {
@@ -156,7 +236,11 @@ export async function listScans(): Promise<ScanSample[]> {
 
 /** Весь журнал одним JSON-файлом, звук и кадры — base64 (data: URL) внутри */
 export async function exportJournal(): Promise<Blob> {
-  const [entries, scans] = await Promise.all([listEntries(), listScans()])
+  const [entries, scans, timings] = await Promise.all([
+    listEntries(),
+    listScans(),
+    run<TimingSample[]>('readonly', (s) => s.getAll(), TIMINGS),
+  ])
   const out = await Promise.all(
     entries.map(async ({ audio, ...e }) => ({
       ...e,
@@ -173,7 +257,7 @@ export async function exportJournal(): Promise<Blob> {
     })),
   )
   const json = JSON.stringify(
-    { app: 'vocade', exportedAt: new Date().toISOString(), entries: out, scans: scansOut },
+    { app: 'vocade', exportedAt: new Date().toISOString(), entries: out, scans: scansOut, timings },
     null,
     1,
   )

@@ -22,7 +22,7 @@ import {
 } from 'lucide'
 import { loadModel, listen, type Listener } from './speech'
 import { wordsToDigits } from './numbers'
-import { addEntry, addScan, encodeWav, type WordInfo } from './journal'
+import { addEntry, addScan, encodeWav, recordTiming, type WordInfo } from './journal'
 import { audioProcessing, hideReview, reviewScan, reviewVoice, showReview } from './journal-ui'
 import { storage } from './storage'
 import { initList, type Format, type Source } from './list'
@@ -415,6 +415,7 @@ photoFile.addEventListener('change', () => {
 })
 
 $('scan').addEventListener('click', async () => {
+  const openedAt = performance.now()
   input.blur()
   if (listener) {
     listener.stop()
@@ -481,6 +482,7 @@ $('scan').addEventListener('click', async () => {
       },
       () => batch,
       () => locked,
+      openedAt,
     )
     if (scannerEl.hidden) s.stop()
     else {
@@ -533,6 +535,7 @@ createIcons({
   },
 })
 setFormat(format)
+recordTiming('app-ready', 0)
 // кнопка доступна сразу, а спиннер в ней показывает, что модель ещё грузится
 loadModel()
   .then(() => micBtn.classList.remove('loading'))

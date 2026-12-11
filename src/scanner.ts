@@ -8,6 +8,7 @@ import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
 import { createWorker, PSM, type Worker } from 'tesseract.js'
 import tesseractWorkerUrl from 'tesseract.js/dist/worker.min.js?url'
 import tesseractCoreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
+import { timeOperation } from './journal'
 import {
   dashParts,
   digitGroups,
@@ -261,14 +262,14 @@ async function newWorker(params: Partial<Record<string, string>>): Promise<Worke
 
 /** Поток живого распознавания полосы (его же снимок берёт на время второго прохода) */
 function getOcr(): Promise<Worker> {
-  ocrWorker ??= newWorker(LIVE_PARAMS)
+  ocrWorker ??= timeOperation('tesseract-primary-load', () => newWorker(LIVE_PARAMS))
   ocrWorker.catch(() => (ocrWorker = null))
   return ocrWorker
 }
 
 /** Второй поток: полоса в сканере и второй проход снимка. Создаём при открытии сканера */
 function getPhotoOcr(): Promise<Worker> {
-  photoWorker ??= newWorker(LIVE_PARAMS)
+  photoWorker ??= timeOperation('tesseract-secondary-load', () => newWorker(LIVE_PARAMS))
   photoWorker.catch(() => (photoWorker = null))
   return photoWorker
 }
@@ -358,16 +359,17 @@ let paddleReady: Promise<boolean> | null = null
 
 /** Загружается ли PP-OCR (модель и onnxruntime); нет — полосу читает Tesseract */
 function livePaddle(): Promise<boolean> {
-  paddleReady ??= import('./paddle')
-    .then((m) => m.loadPaddle())
-    .then(
-      () => true,
-      (err) => {
-        console.warn('PP-OCR не загрузился, цифры читает Tesseract', err)
-        paddleReady = null // в следующий раз попробуем снова
-        return false
-      },
-    )
+  paddleReady ??= timeOperation('pp-ocr-load', async () => {
+    const { loadPaddle } = await import('./paddle')
+    return loadPaddle()
+  }).then(
+    () => true,
+    (err) => {
+      console.warn('PP-OCR не загрузился, цифры читает Tesseract', err)
+      paddleReady = null // в следующий раз попробуем снова
+      return false
+    },
+  )
   return paddleReady
 }
 
@@ -497,19 +499,27 @@ export async function startScanner(
   onResult: (r: ScanResult) => void,
   batch: () => boolean = () => false,
   locked: () => boolean = () => false,
+  openedAt = performance.now(),
 ): Promise<{ stop(): void; capture(): Promise<Shot> }> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: {
-      facingMode: { ideal: 'environment' },
-      // побольше разрешение: штрихкоды бывают мелкие
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
+  const stream = await timeOperation(
+    'camera-ready',
+    async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          // побольше разрешение: штрихкоды бывают мелкие
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+      })
+      ui.video.srcObject = stream
+      await ui.video.play()
+      return stream
     },
-  })
+    openedAt,
+  )
   const track = stream.getVideoTracks()[0]
-  ui.video.srcObject = stream
-  await ui.video.play()
 
   let stopped = false
   const barcodeCanvas = document.createElement('canvas')

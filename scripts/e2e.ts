@@ -1,7 +1,15 @@
 // Настоящая камера и распознаватели, синтетическое видео вместо устройства.
 // Без новых зависимостей: Chrome + ffmpeg, управление по DevTools Protocol.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import JsBarcode from 'jsbarcode'
@@ -258,6 +266,66 @@ async function runScenario(base: string, mode: string, scenario: (typeof scenari
     )
       throw new Error(`Некорректная запись журнала: ${JSON.stringify(sample)}`)
     if (errors.length) throw new Error(errors.join('\n'))
+    if (scenario.name === 'digits') {
+      const phases = [
+        'app-ready',
+        'camera-ready',
+        'vosk-load',
+        'pp-ocr-load',
+        'tesseract-primary-load',
+        'tesseract-secondary-load',
+      ]
+      await waitFor(
+        `new Promise((resolve, reject) => {
+          const request = indexedDB.open('vocade-journal');
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const read = db.transaction('timings').objectStore('timings').count();
+            read.onerror = () => { db.close(); reject(read.error); };
+            read.onsuccess = () => { db.close(); resolve(read.result >= ${phases.length}); };
+          };
+        })`,
+        'замеры производительности',
+      )
+      const downloadPath = join(profile, 'downloads')
+      mkdirSync(downloadPath)
+      await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath })
+      await evaluate(`document.querySelector('#journalBtn').click();
+        document.querySelector('#journalExport').click()`)
+      const deadline = Date.now() + 15000
+      let filename: string | undefined
+      while (Date.now() < deadline && !filename) {
+        filename = readdirSync(downloadPath).find((name) => name.endsWith('.json'))
+        if (!filename) await sleep(100)
+      }
+      if (!filename) throw new Error('Экспорт журнала не скачался')
+      const journal = JSON.parse(readFileSync(join(downloadPath, filename), 'utf8'))
+      const timings = journal.timings as {
+        phase: string
+        ms: number
+        session: number
+        status: string
+      }[]
+      if (
+        !Array.isArray(journal.entries) ||
+        journal.scans?.[0]?.taken !== scenario.expected ||
+        timings?.length !== phases.length ||
+        !phases.every((phase) =>
+          timings.some(
+            (row) =>
+              row.phase === phase &&
+              row.status === 'ok' &&
+              Number.isFinite(row.ms) &&
+              row.ms >= 0 &&
+              Number.isFinite(row.session) &&
+              row.session === timings[0].session,
+          ),
+        )
+      )
+        throw new Error(`Некорректный экспорт замеров: ${JSON.stringify(timings)}`)
+      console.log(`${mode}/journal: ✓ экспорт сканирования и ${timings.length} замеров`)
+    }
     console.log(
       `${mode}/${scenario.name}: ✓ ${actual}; ${sample.engine}; ${sample.decoder ?? 'ocr'}; ${Math.round(sample.ms)} мс`,
     )
