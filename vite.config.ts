@@ -44,7 +44,7 @@ export default defineConfig({
         start_url: '.',
         scope: '.',
         display: 'standalone',
-        background_color: '#111827',
+        background_color: '#ffffff',
         theme_color: '#111827',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
