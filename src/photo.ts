@@ -14,7 +14,7 @@ const stage = $<HTMLDivElement>('photoStage')
 const picked = $<HTMLParagraphElement>('photoPicked')
 const addBtn = $<HTMLButtonElement>('photoAdd')
 const zoomBtn = $<HTMLButtonElement>('photoZoom')
-const quick = [$<HTMLButtonElement>('photoLeft'), $<HTMLButtonElement>('photoRight')]
+const quick = ['photoAll', 'photoLeft', 'photoRight'].map((id) => $<HTMLButtonElement>(id))
 
 let session = 0 // чтобы результат старого распознавания не попал в новый снимок
 let onAdd: (codes: string[]) => void = () => {}
@@ -78,7 +78,9 @@ export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]
 
   let found: FoundNumber[]
   try {
-    found = await recognizeNumbers(canvas)
+    found = await recognizeNumbers(canvas, (pass, total) => {
+      if (my === session) status.textContent = `Распознаю числа… ${pass}/${total}`
+    })
   } catch (err) {
     console.error(err)
     if (my === session) status.textContent = 'Не удалось распознать'
@@ -92,20 +94,22 @@ export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]
     : 'Чисел не нашлось. Попробуй снять ближе и ровнее'
   quick.forEach((b) => (b.disabled = found.length === 0))
 
-  // рамки в процентах от размера снимка: не зависят от масштаба показа
+  // рамки в процентах от размера снимка: не зависят от масштаба показа.
+  // Рамка с запасом вокруг цифр, чтобы её линия не закрывала сами цифры
   const pct = (v: number, total: number) => `${(v / total) * 100}%`
   for (const n of found) {
+    const pad = Math.max(3, (n.y1 - n.y0) * 0.3)
+    const x0 = Math.max(0, n.x0 - pad)
+    const y0 = Math.max(0, n.y0 - pad)
+    const x1 = Math.min(canvas.width, n.x1 + pad)
+    const y1 = Math.min(canvas.height, n.y1 + pad)
     const el = document.createElement('button')
     el.className = 'num-box'
-    el.style.left = pct(n.x0, canvas.width)
-    el.style.top = pct(n.y0, canvas.height)
-    el.style.width = pct(n.x1 - n.x0, canvas.width)
-    el.style.height = pct(n.y1 - n.y0, canvas.height)
+    el.style.left = pct(x0, canvas.width)
+    el.style.top = pct(y0, canvas.height)
+    el.style.width = pct(x1 - x0, canvas.width)
+    el.style.height = pct(y1 - y0, canvas.height)
     el.setAttribute('aria-label', n.text)
-    const label = document.createElement('span')
-    label.className = 'num-label'
-    label.textContent = n.text
-    el.append(label)
     el.onclick = () => toggle(n)
     boxes.set(n, el)
     stage.append(el)
@@ -113,6 +117,10 @@ export async function openPhoto(canvas: HTMLCanvasElement, add: (codes: string[]
   sync()
 }
 
+$('photoAll').addEventListener('click', () => {
+  for (const r of rows) for (const n of r) selected.add(n)
+  sync()
+})
 $('photoLeft').addEventListener('click', () => pickSide('left'))
 $('photoRight').addEventListener('click', () => pickSide('right'))
 $('photoNone').addEventListener('click', () => {

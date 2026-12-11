@@ -12,11 +12,15 @@ export interface Box {
 export interface OcrWord {
   text: string
   bbox: Box
+  /** уверенность Tesseract в слове, 0…100 */
+  confidence?: number
   symbols?: { text: string; bbox: Box }[]
 }
 
 export interface FoundNumber extends Box {
   text: string
+  /** уверенность Tesseract в слове, из которого взято число */
+  conf?: number
 }
 
 // в словах, которые в основном из цифр, это почти наверняка цифры
@@ -32,9 +36,9 @@ const union = (a: Box, b: Box): Box => ({
 /**
  * Числа из слов. Число — подряд идущие цифры, внутри может быть «/» (805/12).
  * Всё остальное (пробел, тире, буквы) разделяет числа. Короче minDigits цифр
- * отбрасываем: это номера пунктов списка, даты и прочий шум.
+ * отбрасываем: одиночные цифры — это номера пунктов списка и прочий шум.
  */
-export function extractNumbers(words: OcrWord[], minDigits = 3): FoundNumber[] {
+export function extractNumbers(words: OcrWord[], minDigits = 2): FoundNumber[] {
   const out: FoundNumber[] = []
   for (const w of words) {
     const syms = w.symbols?.length ? w.symbols : [{ text: w.text, bbox: w.bbox }]
@@ -55,9 +59,10 @@ export function extractNumbers(words: OcrWord[], minDigits = 3): FoundNumber[] {
       if (!cur) return
       const text = cur.text.replace(/^\/+|\/+$/g, '')
       const digits = text.match(/\d/g)?.length ?? 0
-      // «111», «1111» — обычно маркеры списка «•» или полоски, а не число
-      const junk = digits <= 4 && /^(\d)\1+$/.test(text)
-      if (digits >= minDigits && !junk) out.push({ text, ...cur.box })
+      // «11», «111» — так читаются маркеры списка «•» и полоски, а не число.
+      // Другие повторы («77», «333») — обычные числа, их не трогаем
+      const junk = /^1{2,4}$/.test(text)
+      if (digits >= minDigits && !junk) out.push({ text, ...cur.box, conf: w.confidence })
       cur = null
     }
     for (const c of chars) {
@@ -113,4 +118,28 @@ export function looksLikeOneCode(groups: string[]): boolean {
   if (groups.length <= 1) return true
   const lens = groups.map((g) => g.length)
   return Math.max(...lens) - Math.min(...lens) <= 1
+}
+
+const overlaps = (a: Box, b: Box) =>
+  Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0)
+
+/** n лучше m: больше цифр (обрывок «348» хуже целого «4237057348»), при равной длине — увереннее */
+const better = (n: FoundNumber, m: FoundNumber) =>
+  n.text.length !== m.text.length ? n.text.length > m.text.length : (n.conf ?? 0) > (m.conf ?? 0)
+
+/**
+ * Объединяет числа из двух проходов распознавания. Если рамки пересекаются, это
+ * одно и то же место: оставляем лучшее прочтение (см. better).
+ */
+export function mergeReads(a: FoundNumber[], b: FoundNumber[]): FoundNumber[] {
+  const out = [...a]
+  for (const n of b) {
+    const clash = out.filter((m) => overlaps(m, n))
+    if (!clash.length) out.push(n)
+    else if (clash.every((m) => better(n, m))) {
+      for (const m of clash) out.splice(out.indexOf(m), 1)
+      out.push(n)
+    }
+  }
+  return out
 }

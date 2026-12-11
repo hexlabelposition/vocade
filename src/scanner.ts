@@ -12,6 +12,7 @@ import {
   digitGroups,
   extractNumbers,
   looksLikeOneCode,
+  mergeReads,
   type FoundNumber,
   type OcrWord,
 } from './photo-numbers'
@@ -41,6 +42,8 @@ const OCR_AGREE = 3
 const OCR_AGREE_MULTI = 6
 // столько последних распознаваний помним для голосования
 const OCR_WINDOW = 8
+// кнопки выбора цифр меняются не чаще, а после касания — не раньше чем через столько
+const PICK_HOLD_MS = 1200
 // в серии после добавления кода даём время навести камеру на следующий
 const BATCH_COOLDOWN_MS = 1200
 const OCR_MIN_LEN = 4
@@ -89,16 +92,30 @@ const PHOTO_PARAMS = {
 // маленького; при 3072 Tesseract начинает путать цифры, да и медленнее
 const PHOTO_SIDE = 2048
 
-/** Все числа на снимке с их рамками (в пикселях снимка) */
-export async function recognizeNumbers(img: HTMLCanvasElement): Promise<FoundNumber[]> {
+/**
+ * Все числа на снимке с их рамками (в пикселях снимка). Два прохода: по самому
+ * снимку и по серой размытой копии. Размытие спасает фото монитора (муар), но
+ * портит чёткие картинки: на скриншоте с крупными цифрами без него 6 из 6, с ним
+ * 0 из 6. Результаты объединяем (mergeReads).
+ */
+export async function recognizeNumbers(
+  img: HTMLCanvasElement,
+  onPass?: (pass: number, total: number) => void,
+): Promise<FoundNumber[]> {
   const w = await getOcr()
   await w.setParameters(PHOTO_PARAMS)
-  try {
-    const { data } = await w.recognize(prepareForOcr(img), {}, { blocks: true, text: false })
+  const read = async (src: HTMLCanvasElement) => {
+    const { data } = await w.recognize(src, {}, { blocks: true, text: false })
     const words: OcrWord[] = []
     for (const b of data.blocks ?? [])
       for (const p of b.paragraphs) for (const l of p.lines) words.push(...l.words)
     return extractNumbers(words)
+  }
+  try {
+    onPass?.(1, 2)
+    const plain = await read(img)
+    onPass?.(2, 2)
+    return mergeReads(plain, await read(prepareForOcr(img)))
   } finally {
     await w.setParameters(LIVE_PARAMS)
   }
@@ -266,11 +283,19 @@ export async function startScanner(
   let pausedUntil = 0
 
   setupCameraControls(track, ui)
-  let shownPick = '' // что сейчас на кнопках выбора, чтобы не перерисовывать под пальцем
+  // Кнопки выбора не должны прыгать под пальцем: Tesseract на соседних кадрах
+  // читает строку по-разному. Поэтому показываем самый частый вариант за последние
+  // кадры, меняем кнопки не чаще раза в PICK_HOLD_MS и не меняем, пока палец на них
+  let shownPick = '' // что сейчас на кнопках
+  let shownAt = 0
+  let touchUntil = 0
+  const groupsOf = new Map<string, string[]>() // последнее разбиение для каждой строки
+  ui.pick.onpointerdown = () => (touchUntil = performance.now() + PICK_HOLD_MS)
   const hidePick = () => {
     ui.pick.hidden = true
     ui.pick.replaceChildren()
     shownPick = ''
+    groupsOf.clear()
   }
   hidePick()
   ui.status.textContent = 'Наведи на штрихкод или просто на цифры — их в нижнюю полосу'
@@ -304,7 +329,10 @@ export async function startScanner(
     const options = groups.filter((g) => g.length >= 2)
     const key = [digits, ...options].join(' ')
     if (key === shownPick) return
+    const now = performance.now()
+    if (shownPick && (now < touchUntil || now - shownAt < PICK_HOLD_MS)) return
     shownPick = key
+    shownAt = now
     const verb = batch() ? 'Добавить' : 'Взять'
     const button = (label: string, text: string, main = false) => {
       const b = document.createElement('button')
@@ -358,14 +386,25 @@ export async function startScanner(
             ocrReads.push(digits)
             if (ocrReads.length > OCR_WINDOW) ocrReads.shift()
             const votes = ocrReads.filter((d) => d === digits).length
-            showPick(digits, groups)
+            groupsOf.set(digits, groups)
+            // на кнопках — самый частый вариант; при равенстве — более длинный
+            // (обрезанная краем строка короче), затем более свежий
+            const count = (x: string) => ocrReads.filter((r) => r === x).length
+            const leader = [...ocrReads].reverse().reduce((best, d) => {
+              const [cd, cb] = [count(d), count(best)]
+              return cd > cb || (cd === cb && d.length > best.length) ? d : best
+            })
+            showPick(leader, groupsOf.get(leader) ?? [leader])
             const oneCode = looksLikeOneCode(groups.filter((g) => g.length >= 2))
             const need = oneCode ? OCR_AGREE : OCR_AGREE_MULTI
             if (!batch()) {
               ui.status.textContent = oneCode
                 ? `Цифры: ${digits} (${votes}/${need})`
                 : `Несколько чисел: выбери нужное или возьму целиком (${votes}/${need})`
-              if (votes >= need) finish({ text: digits, source: 'ocr' })
+              // обрезанная строка (край полосы срезал число) входит в более длинную,
+              // прочитанную на соседних кадрах: такую сами не берём
+              const truncated = ocrReads.some((r) => r.length > digits.length && r.includes(digits))
+              if (votes >= need && !truncated) finish({ text: digits, source: 'ocr' })
             }
           }
         } catch (err) {
